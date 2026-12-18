@@ -1,5 +1,5 @@
 //! TermX de escritorio. Esta capa solo compone: la lógica vive en los crates
-//! (`termx-session`, `termx-ssh`, `termx-vault`, `termx-profiles`) y se prueba sin ventana.
+//! (`termx-session`, `termx-ssh`, `termx-sftp`, `termx-vault`, `termx-profiles`…) y se prueba sin ventana.
 
 mod commands;
 mod state;
@@ -15,6 +15,7 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = match std::env::var_os("TERMX_DATA_DIR") {
                 Some(dir) => std::path::PathBuf::from(dir),
@@ -51,6 +52,23 @@ pub fn run() {
             commands::profiles::profile_duplicate,
             commands::profiles::profile_resolve,
             commands::profiles::profiles_search,
+            commands::tunnels::tunnels_list,
+            commands::tunnels::tunnel_add,
+            commands::tunnels::tunnel_remove,
+            commands::sftp::sftp_home,
+            commands::sftp::sftp_list,
+            commands::sftp::sftp_mkdir,
+            commands::sftp::sftp_rename,
+            commands::sftp::sftp_remove,
+            commands::sftp::sftp_download,
+            commands::sftp::sftp_upload,
+            commands::sftp::transfer_cancel,
+            commands::sftp::default_download_dir,
+            commands::serial::serial_ports,
+            commands::snippets::snippets_list,
+            commands::snippets::snippet_save,
+            commands::snippets::snippet_delete,
+            commands::snippets::snippet_move,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar TermX");

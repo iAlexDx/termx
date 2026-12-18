@@ -155,6 +155,9 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
           const tr = cbs.current.tr;
           cbs.current.onState({ connecting: false, opened });
           if (opened.logError) term.writeln(`\x1b[33m[${tr("terminal.logFailed", { error: opened.logError })}]\x1b[0m`);
+          for (const f of opened.tunnelErrors) {
+            term.writeln(`\x1b[33m[${tr("terminal.tunnelFailed", { error: `${f.tunnel}: ${errorText(tr, f.error)}` })}]\x1b[0m`);
+          }
           if (focused) term.focus();
           return;
         } catch (err) {

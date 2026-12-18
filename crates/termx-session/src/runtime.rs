@@ -1,12 +1,15 @@
-//! Ciclo de vida de una sesión SSH interactiva.
+//! Ciclo de vida de una sesión interactiva (SSH, Telnet o Serial).
 
 use bytes::Bytes;
 use serde::Serialize;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use termx_core::{Protocol, TermEvent};
 use termx_fingerprint::{Fingerprint, ManualHint};
-use termx_ssh::{PtyEvent, PtyWriter, SshConfig, SshConnection, SshError};
+use termx_serial::{SerialCloser, SerialConfig, SerialError, SerialWriter};
+use termx_ssh::{PtyWriter, SshConfig, SshConnection, SshError};
+use termx_telnet::{TelnetCloser, TelnetConfig, TelnetError, TelnetWriter};
 
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
@@ -93,11 +96,49 @@ struct Flow {
     drained: Notify,
 }
 
+/// A qué conectar.
+#[derive(Debug, Clone)]
+pub enum Target {
+    Ssh(SshConfig),
+    /// `via`: bastión SSH (con sus propios saltos) desde el que se abre el Telnet.
+    Telnet {
+        cfg: TelnetConfig,
+        via: Option<SshConfig>,
+    },
+    Serial(SerialConfig),
+}
+
+impl Target {
+    pub fn protocol(&self) -> Protocol {
+        match self {
+            Self::Ssh(_) => Protocol::Ssh,
+            Self::Telnet { .. } => Protocol::Telnet,
+            Self::Serial(_) => Protocol::Serial,
+        }
+    }
+}
+
+/// Error al abrir o usar una sesión, según el transporte.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    Ssh(#[from] SshError),
+    #[error(transparent)]
+    Telnet(#[from] TelnetError),
+    #[error(transparent)]
+    Serial(#[from] SerialError),
+}
+
 /// Datos de la conexión que la UI muestra al abrir la pestaña.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectedInfo {
+    /// `ssh`, `telnet` o `serial`.
+    pub protocol: &'static str,
+    /// Banner SSH, o descripción del transporte (`Telnet 10.0.0.1:23`, `/dev/ttyUSB0 · 9600 8N1`).
     pub banner: String,
+    /// Bastiones atravesados (ProxyJump).
+    pub jumps: usize,
     pub host_fingerprint: Option<String>,
     /// Archivo de log, si se pidió y se pudo abrir.
     pub log_path: Option<String>,
@@ -108,20 +149,157 @@ pub struct ConnectedInfo {
 /// Handle de una sesión abierta. Soltarlo sin `close` también la termina.
 pub struct SessionHandle {
     pub info: ConnectedInfo,
-    writer: PtyWriter,
+    protocol: Protocol,
+    ssh: Option<Arc<SshConnection>>,
+    writer: Writer,
     fingerprint: FingerprintHandle,
     flow: Arc<Flow>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
-/// Conecta, autentica, abre el PTY y arranca el bucle de salida hacia `sink`.
+/// Escritura según el transporte.
+#[derive(Clone)]
+enum Writer {
+    Ssh(PtyWriter),
+    Telnet(TelnetWriter),
+    Serial(SerialWriter),
+}
+
+/// Cierre según el transporte.
+enum Closer {
+    Ssh(Arc<SshConnection>),
+    /// La conexión al bastión, si el Telnet va por SSH.
+    Telnet(TelnetCloser, Option<Arc<SshConnection>>),
+    Serial(SerialCloser),
+}
+
+impl Closer {
+    async fn close(&self) {
+        match self {
+            Self::Ssh(conn) => {
+                let _ = conn.disconnect().await;
+            }
+            Self::Telnet(t, bastion) => {
+                t.close().await;
+                if let Some(conn) = bastion {
+                    let _ = conn.disconnect().await;
+                }
+            }
+            Self::Serial(s) => s.close(),
+        }
+    }
+}
+
+/// Conecta por SSH, autentica, abre el PTY y arranca el bucle de salida hacia `sink`.
 pub async fn open(
     cfg: &SshConfig,
     opts: SessionOptions,
     sink: impl SessionSink,
 ) -> Result<SessionHandle, SshError> {
-    let conn = SshConnection::connect(cfg).await?;
+    match open_target(Target::Ssh(cfg.clone()), opts, sink).await {
+        Ok(h) => Ok(h),
+        Err(SessionError::Ssh(e)) => Err(e),
+        Err(other) => unreachable!("una sesión SSH no produce {other}"),
+    }
+}
+
+/// Abre una sesión por cualquier transporte y arranca el bucle de salida hacia `sink`.
+pub async fn open_target(
+    target: Target,
+    opts: SessionOptions,
+    sink: impl SessionSink,
+) -> Result<SessionHandle, SessionError> {
+    let protocol = target.protocol();
+    let (events, writer, closer, ssh, banner, host_fingerprint, jumps, header) = match &target {
+        Target::Ssh(cfg) => {
+            let conn = Arc::new(SshConnection::connect(cfg).await?);
+            let pty = conn.open_pty(&cfg.term, opts.cols, opts.rows).await?;
+            let banner = conn.server_banner().to_string();
+            let fp = conn.host_fingerprint().map(str::to_string);
+            let via = cfg
+                .jump
+                .iter()
+                .map(SshConfig::label)
+                .collect::<Vec<_>>()
+                .join(" → ");
+            let header = format!(
+                "--- TermX: {}{} · {} · llave del host {}",
+                cfg.label(),
+                if via.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (vía {via})")
+                },
+                banner,
+                fp.as_deref().unwrap_or("?")
+            );
+            (
+                pty.events,
+                Writer::Ssh(pty.writer),
+                Closer::Ssh(conn.clone()),
+                Some(conn.clone()),
+                banner,
+                fp,
+                conn.jump_count(),
+                header,
+            )
+        }
+        Target::Telnet { cfg, via } => {
+            let mut banner = format!("Telnet {}:{}", cfg.host, cfg.port);
+            let (t, bastion) = match via {
+                None => (
+                    termx_telnet::connect(cfg, opts.cols, opts.rows).await?,
+                    None,
+                ),
+                Some(ssh) => {
+                    let conn = Arc::new(SshConnection::connect(ssh).await?);
+                    let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+                    let stream = conn
+                        .open_direct_tcpip(&cfg.host, cfg.port, local)
+                        .await
+                        .map_err(|e| SshError::Jump {
+                            hop: ssh.label(),
+                            source: Box::new(e),
+                        })?;
+                    banner = format!("{banner} (vía {})", ssh.label());
+                    (
+                        termx_telnet::connect_stream(stream, cfg, opts.cols, opts.rows),
+                        Some(conn),
+                    )
+                }
+            };
+            let jumps = bastion.as_ref().map_or(0, |c| c.jump_count() + 1);
+            let header = format!("--- TermX: {banner}");
+            let closer = t.closer();
+            (
+                t.events,
+                Writer::Telnet(t.writer),
+                Closer::Telnet(closer, bastion),
+                None,
+                banner,
+                None,
+                jumps,
+                header,
+            )
+        }
+        Target::Serial(cfg) => {
+            let s = termx_serial::open(cfg, true)?;
+            let closer = s.closer();
+            let banner = cfg.describe();
+            let header = format!("--- TermX: serie {banner}");
+            (
+                s.events,
+                Writer::Serial(s.writer),
+                Closer::Serial(closer),
+                None,
+                banner,
+                None,
+                0,
+                header,
+            )
+        }
+    };
     let (logger, log_error) = match &opts.log {
         Some(log) => match SessionLogger::start(log) {
             Ok(l) => (Some(l), None),
@@ -130,31 +308,26 @@ pub async fn open(
         None => (None, None),
     };
     let info = ConnectedInfo {
-        banner: conn.server_banner().to_string(),
-        host_fingerprint: conn.host_fingerprint().map(str::to_string),
+        protocol: protocol.as_str(),
+        banner,
+        jumps,
+        host_fingerprint,
         log_path: logger.as_ref().map(|l| l.path().display().to_string()),
         log_error,
     };
     if let Some(l) = &logger {
-        l.note(format!(
-            "--- TermX: {}@{}:{} · {} · llave del host {}",
-            cfg.user,
-            cfg.host,
-            cfg.port,
-            info.banner,
-            info.host_fingerprint.as_deref().unwrap_or("?")
-        ));
+        l.note(header);
     }
     let fingerprint = FingerprintHandle::spawn(opts.manual_hint);
-    fingerprint.set_banner(&info.banner).await;
-    let pty = conn.open_pty(&cfg.term, opts.cols, opts.rows).await?;
-    let writer = pty.writer.clone();
+    if protocol == Protocol::Ssh {
+        fingerprint.set_banner(&info.banner).await;
+    }
 
     let (stop_tx, stop_rx) = oneshot::channel();
     let flow = Arc::new(Flow::default());
     let task = tokio::spawn(output_loop(
-        conn,
-        pty.events,
+        closer,
+        events,
         Taps {
             fp: fingerprint.clone(),
             logger,
@@ -166,6 +339,8 @@ pub async fn open(
 
     Ok(SessionHandle {
         info,
+        protocol,
+        ssh,
         writer,
         fingerprint,
         flow,
@@ -192,8 +367,8 @@ impl Taps {
 }
 
 async fn output_loop(
-    conn: SshConnection,
-    mut events: tokio::sync::mpsc::Receiver<PtyEvent>,
+    closer: Closer,
+    mut events: tokio::sync::mpsc::Receiver<TermEvent>,
     taps: Taps,
     mut sink: impl SessionSink,
     mut stop: oneshot::Receiver<()>,
@@ -211,15 +386,15 @@ async fn output_loop(
         }
         tokio::select! {
             ev = events.recv() => match ev {
-                Some(PtyEvent::Data(first)) => {
+                Some(TermEvent::Data(first)) => {
                     // Agrupar todo lo que ya esté en cola, sin esperar a más.
                     let mut pending_close = None;
                     let mut batch = Vec::with_capacity(first.len());
                     taps.push(&mut batch, first);
                     while batch.len() < MAX_BATCH_BYTES {
                         match events.try_recv() {
-                            Ok(PtyEvent::Data(chunk)) => taps.push(&mut batch, chunk),
-                            Ok(PtyEvent::Closed { exit_status, clean }) => {
+                            Ok(TermEvent::Data(chunk)) => taps.push(&mut batch, chunk),
+                            Ok(TermEvent::Closed { exit_status, clean }) => {
                                 pending_close = Some((exit_status, close_reason(clean)));
                                 break;
                             }
@@ -234,7 +409,7 @@ async fn output_loop(
                         break closed;
                     }
                 }
-                Some(PtyEvent::Closed { exit_status, clean }) => break (exit_status, close_reason(clean)),
+                Some(TermEvent::Closed { exit_status, clean }) => break (exit_status, close_reason(clean)),
                 None => break (None, CloseReason::ConnectionLost),
             },
             Ok(()) = updates.changed() => {
@@ -245,7 +420,7 @@ async fn output_loop(
             _ = &mut stop => break (None, CloseReason::Local),
         }
     };
-    let _ = conn.disconnect().await;
+    closer.close().await;
     if let Some(l) = &taps.logger {
         l.note(format!(
             "--- sesión cerrada ({reason:?}, exit {exit_status:?})"
@@ -276,14 +451,35 @@ async fn wait_drained(flow: &Flow) {
 }
 
 impl SessionHandle {
-    /// Teclado, pegado o snippet → PTY.
-    pub async fn write(&self, data: impl Into<Bytes>) -> Result<(), SshError> {
-        self.writer.write(data).await
+    /// Teclado, pegado o snippet → PTY / socket / puerto.
+    pub async fn write(&self, data: impl Into<Bytes>) -> Result<(), SessionError> {
+        let data: Bytes = data.into();
+        match &self.writer {
+            Writer::Ssh(w) => w.write(data).await?,
+            Writer::Telnet(w) => w.write(&data).await?,
+            Writer::Serial(w) => w.write(&data).await?,
+        }
+        Ok(())
     }
 
     /// Lo llama la UI cuando el addon `fit` de xterm.js recalcula columnas y filas.
-    pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), SshError> {
-        self.writer.resize(cols, rows).await
+    /// En serie no hay forma de avisar al equipo: no hace nada.
+    pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), SessionError> {
+        match &self.writer {
+            Writer::Ssh(w) => w.resize(cols, rows).await?,
+            Writer::Telnet(w) => w.resize(cols, rows).await?,
+            Writer::Serial(_) => {}
+        }
+        Ok(())
+    }
+
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
+    /// Conexión SSH de la sesión, para abrir SFTP o túneles sobre ella.
+    pub fn ssh(&self) -> Option<Arc<SshConnection>> {
+        self.ssh.clone()
     }
 
     /// La UI confirma que xterm.js pintó `bytes` (callback de `write`).

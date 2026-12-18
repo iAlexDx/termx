@@ -19,6 +19,10 @@ termx-session = { workspace = true }
 termx-ssh = { workspace = true }
 termx-vault = { workspace = true }
 termx-profiles = { workspace = true }
+termx-sftp = { workspace = true }
+termx-serial = { workspace = true }
+termx-telnet = { workspace = true }
+tauri-plugin-dialog = "2"
 async-trait = { workspace = true }
 tauri = { version = "2.13", features = [] }
 serde = { workspace = true }

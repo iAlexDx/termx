@@ -19,15 +19,19 @@ llaves, verificación de llaves de host (`known_hosts` propio), paleta `Ctrl+Shi
 (`Ctrl+Shift+D` / `Ctrl+Shift+E`), logs con marcas de tiempo y reconexión. Los datos viven en el
 directorio de datos del SO (`TERMX_DATA_DIR` lo cambia). Idiomas: español e inglés (selector en la barra
 de estado; la primera vez usa el del sistema). Para añadir uno, ver `apps/desktop/ui/src/i18n/`. Pruebas de la app real: [apps/desktop/e2e](apps/desktop/e2e/README.md).
+Fase 2: SSH, Telnet y puerto serie; bastiones encadenados (ProxyJump), túneles `-L`/`-R`/`-D` (SOCKS5)
+guardados en el perfil o abiertos en caliente, panel SFTP (soltar archivos para subir, arrastrar para mover)
+y barra de snippets filtrada por fabricante.
 Los instaladores de prueba para los 3 SO salen de Actions → **Instaladores de prueba**.
 
 ## Prueba de concepto
 
 ```bash
-cargo test --workspace                     # 54 tests (incluye SSH real contra un simulador)
+cargo test --workspace                     # 89 tests (SSH, Telnet y serie reales contra un simulador)
 
 # Simulador de equipos (acepta cualquier contraseña, solo 127.0.0.1)
 cargo run --bin termx-fake-device -- --persona huawei --port 2222
+# … con SFTP y Telnet: --sftp-root /tmp/sftp --telnet-port 2323
 
 # Sesión interactiva: el título de la ventana muestra fabricante · OS · modo en vivo
 cargo run --bin termx-poc -- connect admin@127.0.0.1 -p 2222

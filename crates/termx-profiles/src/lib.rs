@@ -9,8 +9,17 @@
 //!
 //! El crate es puro (sin E/S salvo `load`/`save`) y no sabe nada de SSH ni de la UI:
 //! las credenciales se referencian por id de la bóveda, nunca en claro.
+//!
+//! **Bastiones:** `jump` apunta a otra sesión guardada; esa sesión puede tener su
+//! propio `jump`, y así se forma la cadena (ProxyJump encadenado). Se hereda como
+//! cualquier otro campo: una carpeta puede decir "todo lo de aquí dentro, por el
+//! bastión X". [`ProfileStore::resolve_jumps`] devuelve la cadena en orden.
+//!
+//! También guarda los snippets de la barra inferior: ver [`snippets`].
 
-use std::collections::{BTreeMap, HashMap};
+pub mod snippets;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -20,6 +29,9 @@ use termx_fingerprint::ManualHint;
 pub type NodeId = String;
 
 const VERSION: u32 = 1;
+
+/// Saltos máximos en una cadena de bastiones.
+pub const MAX_JUMPS: usize = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {
@@ -33,6 +45,18 @@ pub enum ProfileError {
     EmptyName,
     #[error("la sesión no tiene host (ni propio ni heredado)")]
     MissingHost,
+    #[error("la sesión serie no tiene puerto (ni propio ni heredado)")]
+    MissingSerialPort,
+    #[error("el bastión «{0}» ya no existe")]
+    JumpMissing(NodeId),
+    #[error("la cadena de bastiones forma un ciclo en «{0}»")]
+    JumpCycle(String),
+    #[error("el bastión «{0}» debe ser una sesión SSH")]
+    JumpNotSsh(String),
+    #[error("demasiados bastiones encadenados (máximo {MAX_JUMPS})")]
+    JumpTooDeep,
+    #[error("túnel inválido: {0}")]
+    InvalidTunnel(String),
     #[error("archivo de perfiles ilegible: {0}")]
     Corrupt(String),
     #[error("versión de perfiles no soportada: {0}")]
@@ -68,10 +92,108 @@ pub enum AuthSetting {
     },
 }
 
+/// Protocolo de la sesión.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Protocol {
+    #[default]
+    Ssh,
+    Telnet,
+    Serial,
+}
+
+impl Protocol {
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Ssh => 22,
+            Self::Telnet => 23,
+            Self::Serial => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TunnelKind {
+    /// `-L`: escucha aquí, sale desde el servidor.
+    Local,
+    /// `-R`: escucha el servidor, sale desde aquí.
+    Remote,
+    /// `-D`: proxy SOCKS5 local.
+    Dynamic,
+}
+
+/// Túnel guardado en un perfil; se abre al conectar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelSpec {
+    pub kind: TunnelKind,
+    /// Vacío = `127.0.0.1` (solo este equipo).
+    #[serde(default)]
+    pub bind_addr: String,
+    pub bind_port: u16,
+    #[serde(default)]
+    pub dest_host: String,
+    #[serde(default)]
+    pub dest_port: u16,
+}
+
+impl TunnelSpec {
+    pub fn validate(&self) -> Result<()> {
+        let bad = |m: &str| Err(ProfileError::InvalidTunnel(m.into()));
+        if self.kind != TunnelKind::Remote && self.bind_port == 0 {
+            return bad("falta el puerto de escucha");
+        }
+        if self.kind != TunnelKind::Dynamic {
+            if self.dest_host.trim().is_empty() {
+                return bad("falta el host de destino");
+            }
+            if self.dest_port == 0 {
+                return bad("falta el puerto de destino");
+            }
+        }
+        if self.bind_addr.contains(char::is_whitespace)
+            || self.dest_host.contains(char::is_whitespace)
+        {
+            return bad("las direcciones no llevan espacios");
+        }
+        Ok(())
+    }
+}
+
+/// Puerto serie. Mismos nombres JSON que `termx-serial` para pasarlo tal cual.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SerialSettings {
+    pub port: String,
+    pub baud_rate: u32,
+    pub data_bits: u8,
+    /// `none` | `odd` | `even`
+    pub parity: String,
+    pub stop_bits: u8,
+    /// `none` | `software` | `hardware`
+    pub flow_control: String,
+}
+
+impl Default for SerialSettings {
+    fn default() -> Self {
+        Self {
+            port: String::new(),
+            baud_rate: 9600,
+            data_bits: 8,
+            parity: "none".into(),
+            stop_bits: 1,
+            flow_control: "none".into(),
+        }
+    }
+}
+
 /// Propiedades heredables. `None` = heredar de la carpeta padre.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<Protocol>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,6 +224,15 @@ pub struct Settings {
     /// Color de la pestaña (`#rrggbb`), útil para marcar producción.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Sesión guardada que hace de bastión. `Some("")` = conexión directa (corta la
+    /// herencia de una carpeta que sí usa bastión).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump: Option<NodeId>,
+    /// Túneles que se abren al conectar. `Some(vec![])` = ninguno (corta la herencia).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tunnels: Option<Vec<TunnelSpec>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serial: Option<SerialSettings>,
 }
 
 /// Una carpeta o una sesión del árbol.
@@ -140,6 +271,8 @@ pub struct Resolved {
     pub name: String,
     /// Carpetas desde la raíz, sin la propia sesión.
     pub path: Vec<String>,
+    pub protocol: Protocol,
+    /// Vacío en sesiones serie.
     pub host: String,
     pub port: u16,
     pub username: Option<String>,
@@ -152,6 +285,11 @@ pub struct Resolved {
     pub log_dir: Option<String>,
     pub auto_reconnect: bool,
     pub color: Option<String>,
+    /// Bastión directo (el siguiente salto hacia atrás); la cadena completa la da
+    /// [`ProfileStore::resolve_jumps`].
+    pub jump: Option<NodeId>,
+    pub tunnels: Vec<TunnelSpec>,
+    pub serial: Option<SerialSettings>,
     /// Origen de cada campo (`host`, `port`, `username`…).
     pub sources: BTreeMap<String, Source>,
 }
@@ -201,19 +339,9 @@ impl ProfileStore {
 
     /// Escritura atómica (temporal + rename).
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let json =
             serde_json::to_vec_pretty(self).map_err(|e| ProfileError::Corrupt(e.to_string()))?;
-        let tmp = path.with_extension("tmp");
-        {
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(&json)?;
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, path)?;
-        Ok(())
+        write_atomic(path, &json)
     }
 
     pub fn nodes(&self) -> &[Node] {
@@ -257,6 +385,7 @@ impl ProfileStore {
         settings: Settings,
     ) -> Result<NodeId> {
         let name = clean_name(name)?;
+        validate(&settings)?;
         self.check_parent(parent)?;
         let id = self.new_id();
         self.nodes.push(Node {
@@ -279,6 +408,7 @@ impl ProfileStore {
         notes: String,
     ) -> Result<()> {
         let name = clean_name(name)?;
+        validate(&settings)?;
         let i = self.index(id)?;
         let node = &mut self.nodes[i];
         node.name = name;
@@ -412,13 +542,15 @@ impl ProfileStore {
             }};
         }
 
+        let protocol = pick!(protocol).unwrap_or_default();
         let host = pick!(host).filter(|h| !h.trim().is_empty());
         let resolved = Resolved {
             id: node.id.clone(),
             name: node.name.clone(),
             path,
+            protocol,
             host: String::new(),
-            port: pick!(port).unwrap_or(22),
+            port: pick!(port).unwrap_or(protocol.default_port()),
             username: pick!(username).filter(|u| !u.is_empty()),
             auth: pick!(auth).unwrap_or(AuthSetting::Prompt),
             legacy_algorithms: pick!(legacy_algorithms).unwrap_or(false),
@@ -429,10 +561,57 @@ impl ProfileStore {
             log_dir: pick!(log_dir).filter(|d| !d.is_empty()),
             auto_reconnect: pick!(auto_reconnect).unwrap_or(false),
             color: pick!(color),
+            jump: pick!(jump).filter(|j| !j.is_empty() && *j != node.id),
+            tunnels: pick!(tunnels).unwrap_or_default(),
+            serial: pick!(serial),
             sources,
         };
+        if protocol == Protocol::Serial {
+            if resolved
+                .serial
+                .as_ref()
+                .is_none_or(|s| s.port.trim().is_empty())
+            {
+                return Err(ProfileError::MissingSerialPort);
+            }
+            return Ok(Resolved {
+                host: host.unwrap_or_default(),
+                jump: None,
+                tunnels: Vec::new(),
+                ..resolved
+            });
+        }
         let host = host.ok_or(ProfileError::MissingHost)?;
         Ok(Resolved { host, ..resolved })
+    }
+
+    /// Cadena de bastiones de una sesión, del primero (al que se conecta por TCP) al
+    /// último (el que abre el canal hacia el destino). Vacía si es conexión directa.
+    pub fn resolve_jumps(&self, id: &str) -> Result<Vec<Resolved>> {
+        let target = self.resolve(id)?;
+        let mut chain = Vec::new();
+        let mut seen = HashSet::from([target.id.clone()]);
+        let mut next = target.jump;
+        while let Some(jid) = next {
+            let node = self
+                .get(&jid)
+                .filter(|n| n.kind == NodeKind::Session)
+                .ok_or_else(|| ProfileError::JumpMissing(jid.clone()))?;
+            if !seen.insert(jid.clone()) {
+                return Err(ProfileError::JumpCycle(node.name.clone()));
+            }
+            if chain.len() >= MAX_JUMPS {
+                return Err(ProfileError::JumpTooDeep);
+            }
+            let r = self.resolve(&jid)?;
+            if r.protocol != Protocol::Ssh {
+                return Err(ProfileError::JumpNotSsh(r.name));
+            }
+            next = r.jump.clone();
+            chain.push(r);
+        }
+        chain.reverse();
+        Ok(chain)
     }
 
     /// Búsqueda difusa de sesiones por nombre, carpeta y host (paleta Ctrl+K).
@@ -484,6 +663,28 @@ impl ProfileStore {
             }
         }
     }
+}
+
+/// Escribe en un temporal y lo renombra: un corte nunca deja el archivo a medias.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn validate(settings: &Settings) -> Result<()> {
+    for t in settings.tunnels.iter().flatten() {
+        t.validate()?;
+    }
+    Ok(())
 }
 
 fn clean_name(name: &str) -> Result<String> {

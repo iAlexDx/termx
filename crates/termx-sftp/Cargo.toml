@@ -1,0 +1,18 @@
+[package]
+name = "termx-sftp"
+description = "SFTP de TermX sobre una conexión SSH abierta (russh-sftp)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+termx-ssh = { workspace = true }
+russh-sftp = "4"
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+termx-testkit = { workspace = true }

@@ -7,15 +7,17 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, State};
-use termx_profiles::{AuthSetting, Resolved};
+use termx_profiles::{AuthSetting, ProfileStore, Protocol, Resolved, SerialSettings, TunnelSpec};
 use termx_session::{LogOptions, SessionEvent, SessionOptions, SessionSink};
 use termx_ssh::known_hosts::TofuVerifier;
 use termx_ssh::{HostKeyPolicy, SshAuth, SshConfig};
-use termx_vault::Secret;
+use termx_telnet::{Login, TelnetConfig};
+use termx_vault::{Secret, Vault};
 
 use super::error::CmdError;
 use super::host_key::UiPrompt;
-use crate::state::{AppState, SessionId};
+use super::tunnels::{TunnelInfo, open_profile_tunnels};
+use crate::state::{AppState, LiveSession, SessionId};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -32,17 +34,26 @@ pub enum AuthRequest {
 /// Qué abrir: conexión rápida (formulario) o un perfil guardado del árbol.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Target {
+pub enum TargetRequest {
     #[serde(rename_all = "camelCase")]
     Quick {
+        #[serde(default)]
+        protocol: Protocol,
+        #[serde(default)]
         host: String,
+        #[serde(default)]
         port: u16,
+        #[serde(default)]
         user: String,
-        auth: AuthRequest,
+        /// SSH: obligatoria. Telnet: si viene, se usa para el login automático.
+        auth: Option<AuthRequest>,
         #[serde(default)]
         legacy: bool,
         #[serde(default)]
         log: bool,
+        /// Sesión guardada que hace de bastión (con su propia cadena).
+        jump_id: Option<String>,
+        serial: Option<SerialSettings>,
     },
     /// `username` y `password` solo si la UI tuvo que preguntarlos (`needsUsername`,
     /// `needsPassword`).
@@ -57,7 +68,7 @@ pub enum Target {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectRequest {
-    pub target: Target,
+    pub target: TargetRequest,
     pub cols: u32,
     pub rows: u32,
 }
@@ -66,10 +77,17 @@ pub struct ConnectRequest {
 #[serde(rename_all = "camelCase")]
 pub struct OpenedSession {
     pub id: SessionId,
+    /// `ssh`, `telnet` o `serial`.
+    pub protocol: &'static str,
     pub banner: String,
+    pub jumps: usize,
     pub host_fingerprint: Option<String>,
     pub log_path: Option<String>,
     pub log_error: Option<String>,
+    /// Túneles del perfil ya abiertos.
+    pub tunnels: Vec<TunnelInfo>,
+    /// Túneles del perfil que no se pudieron abrir (la sesión sigue).
+    pub tunnel_errors: Vec<super::tunnels::TunnelError>,
 }
 
 /// Lleva la salida a la UI: bytes crudos (ArrayBuffer en JS) y eventos en JSON.
@@ -90,8 +108,9 @@ impl SessionSink for ChannelSink {
 
 /// Todo lo necesario para abrir la sesión, ya resuelto.
 struct Plan {
-    cfg: SshConfig,
+    target: termx_session::Target,
     opts: SessionOptions,
+    tunnels: Vec<TunnelSpec>,
 }
 
 fn base_opts(cols: u32, rows: u32) -> SessionOptions {
@@ -103,49 +122,79 @@ fn base_opts(cols: u32, rows: u32) -> SessionOptions {
     }
 }
 
-fn quick_plan(
-    host: String,
-    port: u16,
-    user: String,
-    auth: AuthRequest,
-    legacy: bool,
-    log_dir: Option<PathBuf>,
-    opts: SessionOptions,
-) -> Plan {
-    let auth = match auth {
-        AuthRequest::Password { password } => SshAuth::Password(password),
-        AuthRequest::Key { path, passphrase } => SshAuth::PrivateKey {
-            path: expand_home(&path),
-            passphrase: passphrase.filter(|p| !p.is_empty()),
+/// Bastiones guardados → configuraciones SSH (cada una con su propia credencial).
+/// Un bastión que pide la contraseña al conectar no se puede usar: no hay a quién
+/// preguntársela en mitad de la cadena.
+fn jump_configs(chain: Vec<Resolved>, vault: Option<&Vault>) -> Result<Vec<SshConfig>, CmdError> {
+    chain
+        .into_iter()
+        .map(|r| {
+            let name = r.name.clone();
+            ssh_from_resolved(r, vault, None, None).map_err(|e| match e.code {
+                "needsPassword" | "needsUsername" => CmdError::new(
+                    "jumpNeedsCredential",
+                    format!("el bastión «{name}» necesita usuario y credencial guardados"),
+                )
+                .with_hop(name),
+                _ => e.with_hop(name),
+            })
+        })
+        .collect()
+}
+
+/// Encadena: los bastiones `jumps` y luego el destino.
+fn chain_into(mut cfg: SshConfig, jumps: Vec<SshConfig>) -> SshConfig {
+    cfg.jump = jumps;
+    cfg
+}
+
+/// Los bastiones como un solo `SshConfig` (el último salto, con los anteriores en `jump`),
+/// para abrir Telnet a través de ellos.
+fn bastion_of(mut jumps: Vec<SshConfig>) -> Option<SshConfig> {
+    let last = jumps.pop()?;
+    Some(chain_into(last, jumps))
+}
+
+fn serial_config(s: &SerialSettings) -> termx_serial::SerialConfig {
+    use termx_serial::{FlowControl, Parity};
+    termx_serial::SerialConfig {
+        port: s.port.trim().to_string(),
+        baud_rate: s.baud_rate,
+        data_bits: s.data_bits,
+        parity: match s.parity.as_str() {
+            "odd" => Parity::Odd,
+            "even" => Parity::Even,
+            _ => Parity::None,
         },
-    };
-    let log = log_dir.map(|dir| LogOptions::in_dir(&dir, &format!("{user}@{host}"), true));
-    let mut cfg = SshConfig::new(host, port, user, auth);
-    cfg.legacy_algorithms = legacy;
-    Plan {
-        cfg,
-        opts: SessionOptions { log, ..opts },
+        stop_bits: s.stop_bits,
+        flow_control: match s.flow_control.as_str() {
+            "software" => FlowControl::Software,
+            "hardware" => FlowControl::Hardware,
+            _ => FlowControl::None,
+        },
     }
 }
 
+fn credential<'v>(
+    vault: Option<&'v Vault>,
+    id: &str,
+) -> Result<&'v termx_vault::Credential, CmdError> {
+    let vault = vault.ok_or_else(CmdError::vault_locked)?;
+    vault.get(id).ok_or_else(|| {
+        CmdError::new(
+            "credentialMissing",
+            "la credencial del perfil ya no existe en la bóveda",
+        )
+    })
+}
+
 /// Perfil resuelto + bóveda → configuración SSH. Los secretos solo pasan por aquí.
-fn profile_plan(
+fn ssh_from_resolved(
     r: Resolved,
-    vault: Option<&termx_vault::Vault>,
+    vault: Option<&Vault>,
     username: Option<String>,
     password: Option<String>,
-    default_log_dir: PathBuf,
-    opts: SessionOptions,
-) -> Result<Plan, CmdError> {
-    let credential = |id: &str| -> Result<&termx_vault::Credential, CmdError> {
-        let vault = vault.ok_or_else(CmdError::vault_locked)?;
-        vault.get(id).ok_or_else(|| {
-            CmdError::new(
-                "credentialMissing",
-                "la credencial del perfil ya no existe en la bóveda",
-            )
-        })
-    };
+) -> Result<SshConfig, CmdError> {
     let mut vault_user = None;
     let auth = match &r.auth {
         AuthSetting::Prompt => match password {
@@ -153,7 +202,7 @@ fn profile_plan(
             None => return Err(CmdError::new("needsPassword", "contraseña requerida")),
         },
         AuthSetting::Vault { credential_id } => {
-            let c = credential(credential_id)?;
+            let c = credential(vault, credential_id)?;
             vault_user = c.username.clone();
             match &c.secret {
                 Secret::Password { password } => SshAuth::Password(password.to_string()),
@@ -168,7 +217,7 @@ fn profile_plan(
             passphrase_credential_id,
         } => {
             let passphrase = match passphrase_credential_id {
-                Some(id) => match &credential(id)?.secret {
+                Some(id) => match &credential(vault, id)?.secret {
                     Secret::Password { password } => Some(password.to_string()),
                     Secret::PrivateKey { .. } => {
                         return Err(CmdError::new(
@@ -192,6 +241,45 @@ fn profile_plan(
         .or(username)
         .filter(|u| !u.is_empty())
         .ok_or_else(|| CmdError::new("needsUsername", "usuario requerido"))?;
+    let mut cfg = SshConfig::new(r.host, r.port, user, auth);
+    cfg.legacy_algorithms = r.legacy_algorithms;
+    cfg.term = r.term;
+    cfg.keepalive = (r.keepalive_secs > 0).then(|| Duration::from_secs(r.keepalive_secs.into()));
+    Ok(cfg)
+}
+
+/// Telnet desde un perfil: usuario y contraseña, si los hay, para el login automático.
+fn telnet_login(
+    r: &Resolved,
+    vault: Option<&Vault>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<Option<Login>, CmdError> {
+    let (mut user, mut pass) = (r.username.clone().or(username), password);
+    if let AuthSetting::Vault { credential_id } = &r.auth {
+        let c = credential(vault, credential_id)?;
+        user = user.or(c.username.clone());
+        if let Secret::Password { password } = &c.secret {
+            pass = Some(password.to_string());
+        }
+    }
+    let login = Login {
+        username: user.filter(|u| !u.is_empty()),
+        password: pass.filter(|p| !p.is_empty()),
+    };
+    Ok((login.username.is_some() || login.password.is_some()).then_some(login))
+}
+
+/// Perfil resuelto (+ bastiones) + bóveda → plan de conexión.
+fn profile_plan(
+    r: Resolved,
+    chain: Vec<Resolved>,
+    vault: Option<&Vault>,
+    username: Option<String>,
+    password: Option<String>,
+    default_log_dir: PathBuf,
+    opts: SessionOptions,
+) -> Result<Plan, CmdError> {
     let log = r.logging.then(|| {
         let dir = r
             .log_dir
@@ -200,56 +288,178 @@ fn profile_plan(
             .unwrap_or(default_log_dir);
         LogOptions::in_dir(&dir, &r.name, true)
     });
-    let mut cfg = SshConfig::new(r.host, r.port, user, auth);
-    cfg.legacy_algorithms = r.legacy_algorithms;
-    cfg.term = r.term;
-    cfg.keepalive = (r.keepalive_secs > 0).then(|| Duration::from_secs(r.keepalive_secs.into()));
+    let opts = SessionOptions {
+        manual_hint: r.device,
+        log,
+        ..opts
+    };
+    let protocol = r.protocol;
+    let tunnels = r.tunnels.clone();
+    let target = match protocol {
+        Protocol::Ssh => {
+            let jumps = jump_configs(chain, vault)?;
+            termx_session::Target::Ssh(chain_into(
+                ssh_from_resolved(r, vault, username, password)?,
+                jumps,
+            ))
+        }
+        Protocol::Telnet => {
+            let via = bastion_of(jump_configs(chain, vault)?);
+            let mut cfg = TelnetConfig::new(r.host.clone(), r.port);
+            cfg.term = r.term.clone();
+            cfg.login = telnet_login(&r, vault, username, password)?;
+            termx_session::Target::Telnet { cfg, via }
+        }
+        Protocol::Serial => {
+            let s = r.serial.as_ref().ok_or_else(|| {
+                CmdError::new("missingSerialPort", "la sesión serie no tiene puerto")
+            })?;
+            termx_session::Target::Serial(serial_config(s))
+        }
+    };
     Ok(Plan {
-        cfg,
-        opts: SessionOptions {
-            manual_hint: r.device,
-            log,
-            ..opts
+        target,
+        opts,
+        tunnels: if protocol == Protocol::Ssh {
+            tunnels
+        } else {
+            Vec::new()
         },
     })
+}
+
+/// Datos del formulario de conexión rápida.
+struct Quick {
+    protocol: Protocol,
+    host: String,
+    port: u16,
+    user: String,
+    auth: Option<AuthRequest>,
+    legacy: bool,
+    log_dir: Option<PathBuf>,
+    jumps: Vec<SshConfig>,
+    serial: Option<SerialSettings>,
+}
+
+fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
+    let label = match q.protocol {
+        Protocol::Serial => q
+            .serial
+            .as_ref()
+            .map(|s| s.port.replace(['/', '\\'], "_"))
+            .unwrap_or_default(),
+        _ if q.user.is_empty() => q.host.clone(),
+        _ => format!("{}@{}", q.user, q.host),
+    };
+    let log = q.log_dir.map(|dir| LogOptions::in_dir(&dir, &label, true));
+    let opts = SessionOptions { log, ..opts };
+    let needs_host = || {
+        if q.host.is_empty() {
+            Err(CmdError::new("missingHost", "falta el host"))
+        } else {
+            Ok(())
+        }
+    };
+    let target = match q.protocol {
+        Protocol::Ssh => {
+            needs_host()?;
+            let auth = match q.auth {
+                Some(AuthRequest::Password { password }) => SshAuth::Password(password),
+                Some(AuthRequest::Key { path, passphrase }) => SshAuth::PrivateKey {
+                    path: expand_home(&path),
+                    passphrase: passphrase.filter(|p| !p.is_empty()),
+                },
+                None => return Err(CmdError::new("needsPassword", "contraseña requerida")),
+            };
+            let port = if q.port == 0 { 22 } else { q.port };
+            let mut cfg = SshConfig::new(q.host, port, q.user, auth);
+            cfg.legacy_algorithms = q.legacy;
+            termx_session::Target::Ssh(chain_into(cfg, q.jumps))
+        }
+        Protocol::Telnet => {
+            needs_host()?;
+            let port = if q.port == 0 { 23 } else { q.port };
+            let mut cfg = TelnetConfig::new(q.host, port);
+            let password = match q.auth {
+                Some(AuthRequest::Password { password }) if !password.is_empty() => Some(password),
+                _ => None,
+            };
+            let username = Some(q.user).filter(|u| !u.is_empty());
+            if username.is_some() || password.is_some() {
+                cfg.login = Some(Login { username, password });
+            }
+            termx_session::Target::Telnet {
+                cfg,
+                via: bastion_of(q.jumps),
+            }
+        }
+        Protocol::Serial => {
+            let s = q
+                .serial
+                .filter(|s| !s.port.trim().is_empty())
+                .ok_or_else(|| CmdError::new("missingSerialPort", "falta el puerto serie"))?;
+            termx_session::Target::Serial(serial_config(&s))
+        }
+    };
+    Ok(Plan {
+        target,
+        opts,
+        tunnels: Vec::new(),
+    })
+}
+
+fn lock_err<T>(_: T) -> CmdError {
+    CmdError::internal("lock envenenado")
 }
 
 impl ConnectRequest {
     fn plan(self, state: &AppState) -> Result<Plan, CmdError> {
         let opts = base_opts(self.cols, self.rows);
+        let vault = state.vault.lock().map_err(lock_err)?;
+        let profiles = state.profiles.lock().map_err(lock_err)?;
         match self.target {
-            Target::Quick {
+            TargetRequest::Quick {
+                protocol,
                 host,
                 port,
                 user,
                 auth,
                 legacy,
                 log,
-            } => Ok(quick_plan(
-                host.trim().to_string(),
-                port,
-                user.trim().to_string(),
-                auth,
-                legacy,
-                log.then(|| state.paths.logs()),
-                opts,
-            )),
-            Target::Profile {
+                jump_id,
+                serial,
+            } => {
+                let jumps = match jump_id.filter(|j| !j.is_empty()) {
+                    Some(id) if protocol != Protocol::Serial => {
+                        jump_configs(bastion_chain(&profiles, &id)?, vault.as_ref())?
+                    }
+                    _ => Vec::new(),
+                };
+                quick_plan(
+                    Quick {
+                        protocol,
+                        host: host.trim().to_string(),
+                        port,
+                        user: user.trim().to_string(),
+                        auth,
+                        legacy,
+                        log_dir: log.then(|| state.paths.logs()),
+                        jumps,
+                        serial,
+                    },
+                    opts,
+                )
+            }
+            TargetRequest::Profile {
                 id,
                 username,
                 password,
             } => {
-                let resolved = state
-                    .profiles
-                    .lock()
-                    .map_err(|_| CmdError::internal("lock de perfiles"))?
-                    .resolve(&id)?;
-                let vault = state
-                    .vault
-                    .lock()
-                    .map_err(|_| CmdError::internal("lock de bóveda"))?;
+                let resolved = profiles.resolve(&id)?;
+                let chain = profiles.resolve_jumps(&id)?;
                 profile_plan(
                     resolved,
+                    chain,
                     vault.as_ref(),
                     username,
                     password,
@@ -259,6 +469,17 @@ impl ConnectRequest {
             }
         }
     }
+}
+
+/// Un perfil usado como bastión desde la conexión rápida: él y sus propios saltos.
+fn bastion_chain(profiles: &ProfileStore, id: &str) -> Result<Vec<Resolved>, CmdError> {
+    let bastion = profiles.resolve(id)?;
+    if bastion.protocol != Protocol::Ssh {
+        return Err(termx_profiles::ProfileError::JumpNotSsh(bastion.name).into());
+    }
+    let mut chain = profiles.resolve_jumps(id)?;
+    chain.push(bastion);
+    Ok(chain)
 }
 
 pub fn expand_home(path: &str) -> PathBuf {
@@ -279,28 +500,50 @@ pub async fn open_session(
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<SessionEvent>,
 ) -> Result<OpenedSession, CmdError> {
-    let Plan { mut cfg, opts } = request.plan(&state)?;
-    // known_hosts propio + diálogo en la UI (TOFU). Nunca se acepta una llave a ciegas.
-    cfg.host_key = HostKeyPolicy::Verify(Arc::new(TofuVerifier::new(
+    let Plan {
+        mut target,
+        opts,
+        tunnels,
+    } = request.plan(&state)?;
+    // known_hosts propio + diálogo en la UI (TOFU), en el destino y en cada bastión.
+    // Nunca se acepta una llave a ciegas.
+    let policy = HostKeyPolicy::Verify(Arc::new(TofuVerifier::new(
         state.known_hosts.clone(),
         UiPrompt {
             app,
             prompts: state.host_key_prompts.clone(),
         },
     )));
+    let verify_all = |cfg: &mut SshConfig| {
+        cfg.host_key = policy.clone();
+        for hop in &mut cfg.jump {
+            hop.host_key = policy.clone();
+        }
+    };
+    match &mut target {
+        termx_session::Target::Ssh(cfg) => verify_all(cfg),
+        termx_session::Target::Telnet { via: Some(cfg), .. } => verify_all(cfg),
+        _ => {}
+    }
     let sink = ChannelSink {
         data: on_data,
         events: on_event,
     };
-    let session = termx_session::open(&cfg, opts, sink).await?;
+    let session = termx_session::open_target(target, opts, sink).await?;
     let info = session.info.clone();
-    let id = state.insert(session);
+    let live = Arc::new(LiveSession::new(session));
+    let (tunnels, tunnel_errors) = open_profile_tunnels(&live, tunnels).await;
+    let id = state.insert(live);
     Ok(OpenedSession {
         id,
+        protocol: info.protocol,
         banner: info.banner,
+        jumps: info.jumps,
         host_fingerprint: info.host_fingerprint,
         log_path: info.log_path,
         log_error: info.log_error,
+        tunnels,
+        tunnel_errors,
     })
 }
 
@@ -312,16 +555,19 @@ pub fn ack_session(state: State<'_, AppState>, id: SessionId, bytes: usize) {
     }
 }
 
+pub(crate) fn session(state: &AppState, id: SessionId) -> Result<Arc<LiveSession>, CmdError> {
+    state
+        .get(id)
+        .ok_or_else(|| CmdError::new("notFound", "sesión no encontrada"))
+}
+
 #[tauri::command]
 pub async fn write_session(
     state: State<'_, AppState>,
     id: SessionId,
     data: String,
 ) -> Result<(), CmdError> {
-    let session = state
-        .get(id)
-        .ok_or_else(|| CmdError::new("notFound", "sesión no encontrada"))?;
-    Ok(session.write(data.into_bytes()).await?)
+    Ok(session(&state, id)?.write(data.into_bytes()).await?)
 }
 
 #[tauri::command]
@@ -331,15 +577,25 @@ pub async fn resize_session(
     cols: u32,
     rows: u32,
 ) -> Result<(), CmdError> {
-    let session = state
-        .get(id)
-        .ok_or_else(|| CmdError::new("notFound", "sesión no encontrada"))?;
-    Ok(session.resize(cols.max(1), rows.max(1)).await?)
+    Ok(session(&state, id)?
+        .resize(cols.max(1), rows.max(1))
+        .await?)
 }
 
 #[tauri::command]
 pub async fn close_session(state: State<'_, AppState>, id: SessionId) -> Result<(), CmdError> {
     if let Some(session) = state.remove(id) {
+        let tunnels: Vec<_> = session
+            .tunnels
+            .lock()
+            .map(|mut t| t.drain(..).collect())
+            .unwrap_or_default();
+        for t in tunnels {
+            t.forward.stop().await;
+        }
+        if let Some(sftp) = session.sftp.lock().await.take() {
+            sftp.close().await;
+        }
         session.close().await;
     }
     Ok(())
@@ -348,8 +604,15 @@ pub async fn close_session(state: State<'_, AppState>, id: SessionId) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use termx_profiles::{NodeKind, ProfileStore, Settings};
-    use termx_vault::{CredentialInput, KdfParams, Vault};
+    use termx_profiles::{NodeKind, Settings, TunnelKind};
+    use termx_vault::{CredentialInput, KdfParams};
+
+    fn ssh_of(plan: Plan) -> (SshConfig, SessionOptions) {
+        match plan.target {
+            termx_session::Target::Ssh(cfg) => (cfg, plan.opts),
+            other => panic!("se esperaba SSH: {other:?}"),
+        }
+    }
 
     #[test]
     fn parses_quick_connect() {
@@ -360,9 +623,10 @@ mod tests {
         )
         .unwrap();
         let state = AppState::new(&std::env::temp_dir().join("termx-desktop-test-quick"));
-        let Plan { cfg, opts } = req.plan(&state).unwrap();
+        let (cfg, opts) = ssh_of(req.plan(&state).unwrap());
         assert_eq!(cfg.host, "10.0.0.1");
         assert!(!cfg.legacy_algorithms);
+        assert!(cfg.jump.is_empty());
         assert!(opts.flow_control, "la app siempre usa control de flujo");
         assert!(opts.log.is_none());
         assert_eq!((opts.cols, opts.rows), (120, 32));
@@ -373,6 +637,52 @@ mod tests {
             }
             other => panic!("auth inesperada: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_quick_telnet_and_serial() {
+        let state = AppState::new(&std::env::temp_dir().join("termx-desktop-test-quick2"));
+        let req: ConnectRequest = serde_json::from_str(
+            r#"{"target":{"kind":"quick","protocol":"telnet","host":"10.0.0.9","port":0,
+                "user":"ops","auth":{"kind":"password","password":"x"}},"cols":80,"rows":24}"#,
+        )
+        .unwrap();
+        match req.plan(&state).unwrap().target {
+            termx_session::Target::Telnet { cfg, via } => {
+                assert_eq!(cfg.port, 23, "puerto por defecto de Telnet");
+                let login = cfg.login.unwrap();
+                assert_eq!(login.username.as_deref(), Some("ops"));
+                assert_eq!(login.password.as_deref(), Some("x"));
+                assert!(via.is_none());
+            }
+            other => panic!("{other:?}"),
+        }
+        let req: ConnectRequest = serde_json::from_str(
+            r#"{"target":{"kind":"quick","protocol":"serial","log":true,
+                "serial":{"port":"/dev/ttyUSB0","baudRate":115200,"dataBits":8,"parity":"even",
+                "stopBits":1,"flowControl":"hardware"}},"cols":80,"rows":24}"#,
+        )
+        .unwrap();
+        let plan = req.plan(&state).unwrap();
+        assert!(
+            plan.opts
+                .log
+                .unwrap()
+                .path
+                .to_string_lossy()
+                .contains("_dev_ttyUSB0")
+        );
+        match plan.target {
+            termx_session::Target::Serial(s) => {
+                assert_eq!(s.describe(), "/dev/ttyUSB0 · 115200 8E1 RTS/CTS")
+            }
+            other => panic!("{other:?}"),
+        }
+        let req: ConnectRequest = serde_json::from_str(
+            r#"{"target":{"kind":"quick","protocol":"serial"},"cols":80,"rows":24}"#,
+        )
+        .unwrap();
+        assert_eq!(req.plan(&state).err().unwrap().code, "missingSerialPort");
     }
 
     fn vault_with_password() -> (Vault, String) {
@@ -393,6 +703,24 @@ mod tests {
 
     fn rand_name() -> String {
         format!("{:?}", std::time::Instant::now()).replace(|c: char| !c.is_alphanumeric(), "")
+    }
+
+    fn plan_for(
+        store: &ProfileStore,
+        id: &str,
+        vault: Option<&Vault>,
+        user: Option<&str>,
+        pass: Option<&str>,
+    ) -> Result<Plan, CmdError> {
+        profile_plan(
+            store.resolve(id)?,
+            store.resolve_jumps(id)?,
+            vault,
+            user.map(Into::into),
+            pass.map(Into::into),
+            "/logs".into(),
+            base_opts(80, 24),
+        )
     }
 
     #[test]
@@ -425,29 +753,11 @@ mod tests {
                 },
             )
             .unwrap();
-        let r = store.resolve(&id).unwrap();
 
-        let err = profile_plan(
-            r.clone(),
-            None,
-            None,
-            None,
-            "/logs".into(),
-            base_opts(80, 24),
-        )
-        .err()
-        .unwrap();
+        let err = plan_for(&store, &id, None, None, None).err().unwrap();
         assert_eq!(err.code, "vaultLocked");
 
-        let Plan { cfg, opts } = profile_plan(
-            r,
-            Some(&vault),
-            None,
-            None,
-            "/logs".into(),
-            base_opts(80, 24),
-        )
-        .unwrap();
+        let (cfg, opts) = ssh_of(plan_for(&store, &id, Some(&vault), None, None).unwrap());
         assert_eq!(cfg.user, "netops", "usuario de la credencial");
         assert!(cfg.legacy_algorithms);
         assert!(matches!(cfg.auth, SshAuth::Password(ref p) if p == "s3creto"));
@@ -470,22 +780,121 @@ mod tests {
                 },
             )
             .unwrap();
-        let r = store.resolve(&id).unwrap();
         let err = |u: Option<&str>, p: Option<&str>| {
-            profile_plan(
-                r.clone(),
-                None,
-                u.map(Into::into),
-                p.map(Into::into),
-                "/l".into(),
-                base_opts(80, 24),
-            )
-            .err()
-            .map(|e| e.code)
+            plan_for(&store, &id, None, u, p).err().map(|e| e.code)
         };
         assert_eq!(err(None, None), Some("needsPassword"));
         assert_eq!(err(None, Some("x")), Some("needsUsername"));
         assert_eq!(err(Some("ops"), Some("x")), None);
+    }
+
+    #[test]
+    fn profile_with_bastion_chain_tunnels_and_telnet_via_bastion() {
+        let (vault, cred) = vault_with_password();
+        let mut store = ProfileStore::default();
+        let with_vault = |host: &str| Settings {
+            host: Some(host.into()),
+            auth: Some(AuthSetting::Vault {
+                credential_id: cred.clone(),
+            }),
+            ..Default::default()
+        };
+        let edge = store
+            .add(None, NodeKind::Session, "edge", with_vault("203.0.113.1"))
+            .unwrap();
+        let dc = store
+            .add(
+                None,
+                NodeKind::Session,
+                "dc",
+                Settings {
+                    jump: Some(edge.clone()),
+                    ..with_vault("10.0.0.2")
+                },
+            )
+            .unwrap();
+        let tunnel = TunnelSpec {
+            kind: TunnelKind::Local,
+            bind_addr: String::new(),
+            bind_port: 8443,
+            dest_host: "10.1.1.1".into(),
+            dest_port: 443,
+        };
+        let rt = store
+            .add(
+                None,
+                NodeKind::Session,
+                "rt",
+                Settings {
+                    jump: Some(dc.clone()),
+                    tunnels: Some(vec![tunnel.clone()]),
+                    ..with_vault("10.1.1.1")
+                },
+            )
+            .unwrap();
+        let plan = plan_for(&store, &rt, Some(&vault), None, None).unwrap();
+        assert_eq!(plan.tunnels, [tunnel]);
+        let (cfg, _) = ssh_of(plan);
+        let hops: Vec<_> = cfg.jump.iter().map(|j| j.host.as_str()).collect();
+        assert_eq!(hops, ["203.0.113.1", "10.0.0.2"]);
+        assert_eq!(cfg.jump[0].user, "netops", "cada salto con su credencial");
+
+        // Telnet detrás del mismo bastión: viaja por SSH hasta "dc".
+        let old = store
+            .add(
+                None,
+                NodeKind::Session,
+                "switch viejo",
+                Settings {
+                    protocol: Some(Protocol::Telnet),
+                    jump: Some(dc.clone()),
+                    ..with_vault("10.9.9.9")
+                },
+            )
+            .unwrap();
+        match plan_for(&store, &old, Some(&vault), None, None)
+            .unwrap()
+            .target
+        {
+            termx_session::Target::Telnet { cfg, via } => {
+                assert_eq!(cfg.port, 23);
+                assert_eq!(cfg.login.unwrap().password.as_deref(), Some("s3creto"));
+                let via = via.unwrap();
+                assert_eq!(via.host, "10.0.0.2");
+                assert_eq!(via.jump[0].host, "203.0.113.1");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // Un bastión que pide la contraseña al conectar no sirve en una cadena.
+        let prompt = store
+            .add(
+                None,
+                NodeKind::Session,
+                "pregunta",
+                Settings {
+                    host: Some("10.0.0.3".into()),
+                    username: Some("ops".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let behind = store
+            .add(
+                None,
+                NodeKind::Session,
+                "detrás",
+                Settings {
+                    jump: Some(prompt),
+                    ..with_vault("10.2.2.2")
+                },
+            )
+            .unwrap();
+        let err = plan_for(&store, &behind, Some(&vault), None, None)
+            .err()
+            .unwrap();
+        assert_eq!(err.code, "jumpNeedsCredential");
+        assert_eq!(err.hop.as_deref(), Some("pregunta"));
     }
 
     #[test]

@@ -11,4 +11,5 @@ publish = false
 anyhow = { workspace = true }
 rand = { workspace = true }
 russh = { workspace = true }
+russh-sftp = "4"
 tokio = { workspace = true }

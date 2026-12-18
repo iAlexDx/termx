@@ -9,6 +9,10 @@ rust-version.workspace = true
 [dependencies]
 termx-fingerprint = { workspace = true }
 termx-ssh = { workspace = true }
+termx-core = { workspace = true }
+termx-telnet = { workspace = true }
+termx-serial = { workspace = true }
+thiserror = { workspace = true }
 bytes = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde = { workspace = true }
@@ -19,3 +23,7 @@ tracing = { workspace = true }
 termx-testkit = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
