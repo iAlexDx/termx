@@ -1,6 +1,8 @@
 //! # termx-session
 //!
-//! Une las piezas de una sesión interactiva sin saber nada de la UI:
+//! Une las piezas de una sesión interactiva sin saber nada de la UI. El transporte
+//! puede ser SSH (también a través de bastiones), Telnet o un puerto serie: los tres
+//! entregan el mismo flujo de [`termx_core::TermEvent`].
 //!
 //! ```text
 //!  SshConnection ─► PTY ─► bucle de salida ──lotes de bytes──► SessionSink::data   (pantalla)
@@ -19,6 +21,7 @@ mod runtime;
 pub use fingerprint::{FingerprintHandle, SessionSnapshot, status_line};
 pub use log::{LogOptions, SessionLogger};
 pub use runtime::{
-    CloseReason, ConnectedInfo, HIGH_WATERMARK, LOW_WATERMARK, MAX_BATCH_BYTES, SessionEvent,
-    SessionHandle, SessionOptions, SessionSink, open,
+    CloseReason, ConnectedInfo, HIGH_WATERMARK, LOW_WATERMARK, MAX_BATCH_BYTES, SessionError,
+    SessionEvent, SessionHandle, SessionOptions, SessionSink, Target, open, open_target,
 };
+pub use termx_core::Protocol;

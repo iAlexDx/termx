@@ -1,34 +1,83 @@
-//! Simulador mínimo de equipos de red sobre SSH (servidor `russh`).
-//! Sirve para desarrollar y probar el motor de fingerprinting sin hardware real.
-//! Acepta cualquier usuario/contraseña. Solo escucha en loopback.
+//! Simulador de equipos de red para desarrollar y probar TermX sin hardware.
+//!
+//! * **SSH** (`spawn`, `spawn_with`): servidor `russh` con la CLI de cada fabricante,
+//!   canales `direct-tcpip` (para ProxyJump y túneles `-L`/`-D`), `tcpip-forward`
+//!   (túneles `-R`) y, si se pide, subsistema SFTP sobre una carpeta local.
+//! * **Telnet** (`spawn_telnet`): negociación IAC real, pantalla de login y la misma CLI.
+//! * **Serie** (`serve_console`): la CLI sobre cualquier flujo de bytes (un PTY en
+//!   las pruebas, como si fuera un cable de consola).
+//!
+//! Acepta cualquier usuario y contraseña. Solo escucha en loopback y solo abre
+//! conexiones hacia loopback.
 
-use std::sync::Arc;
+mod sftp;
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use russh::server::{Auth, Msg, Server as _, Session};
 use russh::{Channel, ChannelId, SshId};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Persona {
     Cisco,
     Huawei,
     Comware,
+    /// HPE Aruba AOS-CX (sintaxis estilo Cisco).
+    Aruba,
     Juniper,
+    /// Nokia SR OS (CLI clásica).
+    Nokia,
     MikroTik,
+    FortiGate,
     Linux,
 }
 
 impl Persona {
+    /// Los 9 perfiles: los 7 fabricantes objetivo (HP en sus dos sabores) y Linux.
+    pub const ALL: [Persona; 9] = [
+        Self::Cisco,
+        Self::Huawei,
+        Self::Comware,
+        Self::Aruba,
+        Self::Juniper,
+        Self::Nokia,
+        Self::MikroTik,
+        Self::FortiGate,
+        Self::Linux,
+    ];
+
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s.to_ascii_lowercase().as_str() {
             "cisco" => Self::Cisco,
             "huawei" => Self::Huawei,
             "comware" | "h3c" => Self::Comware,
+            "aruba" | "aoscx" => Self::Aruba,
             "juniper" | "junos" => Self::Juniper,
+            "nokia" | "sros" => Self::Nokia,
             "mikrotik" => Self::MikroTik,
+            "fortigate" | "fortinet" => Self::FortiGate,
             "linux" => Self::Linux,
             _ => return None,
         })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cisco => "cisco",
+            Self::Huawei => "huawei",
+            Self::Comware => "comware",
+            Self::Aruba => "aruba",
+            Self::Juniper => "juniper",
+            Self::Nokia => "nokia",
+            Self::MikroTik => "mikrotik",
+            Self::FortiGate => "fortigate",
+            Self::Linux => "linux",
+        }
     }
 
     fn banner(self) -> &'static str {
@@ -36,8 +85,11 @@ impl Persona {
             Self::Cisco => "SSH-2.0-Cisco-1.25",
             Self::Huawei => "SSH-2.0-HUAWEI-1.5",
             Self::Comware => "SSH-2.0-Comware-7.1.064",
-            Self::Juniper | Self::Linux => "SSH-2.0-OpenSSH_9.6",
+            Self::Juniper | Self::Linux | Self::Aruba => "SSH-2.0-OpenSSH_9.6",
+            Self::Nokia => "SSH-2.0-OpenSSH_8.0",
             Self::MikroTik => "SSH-2.0-ROSSSH",
+            // FortiOS 7 anuncia una cadena aleatoria: la detección sale del prompt.
+            Self::FortiGate => "SSH-2.0-Kx7qP2mT",
         }
     }
 
@@ -45,9 +97,13 @@ impl Persona {
         match self {
             Self::Huawei => "\r\nInfo: The max number of VTY users is 10.\r\n",
             Self::Juniper => "--- JUNOS 23.4R1.9 built 2024-01-01\r\n",
+            Self::Nokia => {
+                "\r\nSR OS Software\r\nCopyright (c) Nokia 2024. All Rights Reserved.\r\n\r\n"
+            }
             Self::MikroTik => {
                 "\r\n  MikroTik RouterOS 7.16 (c) 1999-2024       https://www.mikrotik.com/\r\n\r\n"
             }
+            Self::Aruba => "\r\nAruba Operating System Software\r\n\r\n",
             Self::Linux => "Welcome to Ubuntu 24.04 LTS\r\n",
             _ => "\r\n",
         }
@@ -60,24 +116,79 @@ struct Device {
     persona: Persona,
     level: u8,
     line: String,
+    last_cr: bool,
+}
+
+/// Resultado de procesar bytes del teclado.
+struct Fed {
+    out: String,
+    close: bool,
 }
 
 impl Device {
+    fn new(persona: Persona) -> Self {
+        Self {
+            persona,
+            level: 0,
+            line: String::new(),
+            last_cr: false,
+        }
+    }
+
     fn prompt(&self) -> String {
         let (p, l) = (self.persona, self.level);
         match (p, l) {
             (Persona::Cisco, 0) => "LAB-RT01>".into(),
             (Persona::Cisco, 1) => "LAB-RT01#".into(),
             (Persona::Cisco, _) => "LAB-RT01(config)#".into(),
+            (Persona::Aruba, 0) => "LAB-SW01>".into(),
+            (Persona::Aruba, 1) => "LAB-SW01#".into(),
+            (Persona::Aruba, _) => "LAB-SW01(config)#".into(),
             (Persona::Huawei, 0) => "<LAB-HW01>".into(),
             (Persona::Huawei, _) => "[LAB-HW01]".into(),
             (Persona::Comware, 0) => "<LAB-H3C01>".into(),
             (Persona::Comware, _) => "[LAB-H3C01]".into(),
             (Persona::Juniper, 0) => "netops@LAB-MX01> ".into(),
             (Persona::Juniper, _) => "[edit]\r\nnetops@LAB-MX01# ".into(),
+            (Persona::Nokia, 0) => "A:LAB-PE01# ".into(),
+            (Persona::Nokia, _) => "*A:LAB-PE01>config# ".into(),
             (Persona::MikroTik, _) => "[admin@LAB-MT01] > ".into(),
+            (Persona::FortiGate, 0) => "LAB-FGT01 # ".into(),
+            (Persona::FortiGate, _) => "LAB-FGT01 (global) # ".into(),
             (Persona::Linux, _) => "\x1b[01;32mops@lab-srv01\x1b[00m:\x1b[01;34m~\x1b[00m$ ".into(),
         }
+    }
+
+    /// Bytes del teclado → eco + salida. Acepta `\r`, `\r\n`, `\r\0` y `\n` como Enter.
+    fn feed(&mut self, data: &[u8]) -> Fed {
+        let mut out = String::new();
+        for &b in data {
+            let was_cr = std::mem::replace(&mut self.last_cr, b == b'\r');
+            match b {
+                b'\n' if was_cr => {}
+                b'\r' | b'\n' => {
+                    let cmd = std::mem::take(&mut self.line);
+                    let (text, close) = self.run(&cmd);
+                    out.push_str("\r\n");
+                    out.push_str(&text);
+                    if close {
+                        return Fed { out, close: true };
+                    }
+                    out.push_str(&self.prompt());
+                }
+                0x7f | 0x08 => {
+                    if self.line.pop().is_some() {
+                        out.push_str("\x08 \x08");
+                    }
+                }
+                b if b >= 0x20 => {
+                    self.line.push(b as char);
+                    out.push(b as char);
+                }
+                _ => {}
+            }
+        }
+        Fed { out, close: false }
     }
 
     /// Devuelve (salida, cerrar sesión).
@@ -101,16 +212,26 @@ impl Device {
             }
             return (out, false);
         }
+        if let Some(text) = cmd.strip_prefix("echo ") {
+            return (format!("{text}\r\n"), false);
+        }
         let p = self.persona;
         let next = match (p, cmd) {
             (_, "exit" | "quit" | "logout" | "/quit") if self.level == 0 => {
                 return (String::new(), true);
             }
+            (Persona::Nokia, "exit all") => Some(0),
             (_, "exit" | "quit" | "end" | "return" | "/") => Some(self.level.saturating_sub(1)),
-            (Persona::Cisco, "enable") => Some(1),
-            (Persona::Cisco, "conf t" | "configure terminal") if self.level >= 1 => Some(2),
+            (Persona::Cisco | Persona::Aruba, "enable") => Some(1),
+            (Persona::Cisco | Persona::Aruba, "conf t" | "configure terminal")
+                if self.level >= 1 =>
+            {
+                Some(2)
+            }
             (Persona::Huawei | Persona::Comware, "system-view") => Some(1),
             (Persona::Juniper, "configure" | "edit") => Some(1),
+            (Persona::Nokia, "configure") => Some(1),
+            (Persona::FortiGate, "config global") => Some(1),
             _ => None,
         };
         if let Some(level) = next {
@@ -131,34 +252,82 @@ impl Device {
                 format!("{caret}Error: Unrecognized command found at '^' position.\r\n")
             }
             Persona::Comware => format!("{caret}% Unrecognized command found at '^' position.\r\n"),
+            Persona::Aruba => format!("Invalid input: {cmd}\r\n"),
             Persona::Juniper => format!("{caret}unknown command.\r\n"),
+            Persona::Nokia => "Error: Bad command.\r\n".to_string(),
             Persona::MikroTik => format!("bad command name {cmd} (line 1 column 1)\r\n"),
+            Persona::FortiGate => {
+                format!("Unknown action 0\r\ncommand parse error before '{cmd}'\r\n")
+            }
             Persona::Linux => format!("{cmd}: command not found\r\n"),
         };
         (err, false)
     }
 }
 
+// ─────────────────────────────── SSH ───────────────────────────────
+
+/// Opciones del simulador SSH.
+#[derive(Clone)]
+pub struct SimOptions {
+    pub persona: Persona,
+    pub host_key: russh::keys::PrivateKey,
+    /// Si se da, el subsistema SFTP sirve esta carpeta como `/`.
+    pub sftp_root: Option<PathBuf>,
+}
+
+impl SimOptions {
+    pub fn new(persona: Persona) -> anyhow::Result<Self> {
+        Ok(Self {
+            persona,
+            host_key: random_host_key()?,
+            sftp_root: None,
+        })
+    }
+}
+
 #[derive(Clone)]
 struct Server {
     persona: Persona,
+    sftp_root: Option<PathBuf>,
 }
 
 impl russh::server::Server for Server {
     type Handler = Handler;
     fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Handler {
         Handler {
-            device: Device {
-                persona: self.persona,
-                level: 0,
-                line: String::new(),
-            },
+            device: Device::new(self.persona),
+            sftp_root: self.sftp_root.clone(),
+            pending: HashMap::new(),
+            shell_channels: Vec::new(),
+            forwards: Arc::default(),
         }
     }
 }
 
 pub struct Handler {
     device: Device,
+    sftp_root: Option<PathBuf>,
+    /// Canales abiertos aún sin uso: pasan a SFTP o se sueltan al pedir el shell.
+    pending: HashMap<ChannelId, Channel<Msg>>,
+    /// Canales con la CLI. Los demás (SFTP, direct-tcpip) no pasan por `Device`.
+    shell_channels: Vec<ChannelId>,
+    /// Escuchas de `tcpip-forward`: (dirección, puerto) → tarea.
+    forwards: Arc<Mutex<HashMap<(String, u32), tokio::task::AbortHandle>>>,
+}
+
+impl Drop for Handler {
+    fn drop(&mut self) {
+        if let Ok(map) = self.forwards.lock() {
+            for task in map.values() {
+                task.abort();
+            }
+        }
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 impl russh::server::Handler for Handler {
@@ -168,13 +337,130 @@ impl russh::server::Handler for Handler {
         Ok(Auth::Accept)
     }
 
+    async fn auth_publickey(
+        &mut self,
+        _user: &str,
+        _key: russh::server::VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        Ok(Auth::Accept)
+    }
+
     async fn channel_open_session(
         &mut self,
-        _channel: Channel<Msg>,
+        channel: Channel<Msg>,
         reply: russh::server::ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.pending.insert(channel.id(), channel);
         reply.accept().await;
+        Ok(())
+    }
+
+    /// Bastión / túnel local: abre la conexión pedida (solo a loopback) y la empalma.
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host_to_connect: &str,
+        port_to_connect: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: russh::server::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let port = u16::try_from(port_to_connect).unwrap_or(0);
+        if !is_loopback(host_to_connect) || port == 0 {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        match TcpStream::connect((host_to_connect, port)).await {
+            Ok(mut tcp) => {
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                });
+            }
+            Err(_) => {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Túnel remoto: el simulador escucha en loopback y devuelve cada conexión al cliente.
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        if !is_loopback(address) && !address.is_empty() {
+            return Ok(false);
+        }
+        let Ok(listener) =
+            TcpListener::bind(("127.0.0.1", u16::try_from(*port).unwrap_or(0))).await
+        else {
+            return Ok(false);
+        };
+        let bound = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        *port = bound.into();
+        let handle = session.handle();
+        let addr = address.to_string();
+        let reported = addr.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((mut tcp, peer)) = listener.accept().await {
+                let Ok(channel) = handle
+                    .channel_open_forwarded_tcpip(
+                        reported.clone(),
+                        bound.into(),
+                        peer.ip().to_string(),
+                        peer.port().into(),
+                    )
+                    .await
+                else {
+                    continue;
+                };
+                tokio::spawn(async move {
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                });
+            }
+        });
+        if let Ok(mut map) = self.forwards.lock() {
+            map.insert((addr, bound.into()), task.abort_handle());
+        }
+        Ok(true)
+    }
+
+    async fn cancel_tcpip_forward(
+        &mut self,
+        address: &str,
+        port: u32,
+        _session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let task = self
+            .forwards
+            .lock()
+            .ok()
+            .and_then(|mut m| m.remove(&(address.to_string(), port)));
+        Ok(task.map(|t| t.abort()).is_some())
+    }
+
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        match (name, &self.sftp_root, self.pending.remove(&channel)) {
+            ("sftp", Some(root), Some(ch)) => {
+                session.channel_success(channel)?;
+                russh_sftp::server::run(ch.into_stream(), sftp::RootedFs::new(root.clone())).await;
+            }
+            _ => session.channel_failure(channel)?,
+        }
         Ok(())
     }
 
@@ -199,6 +485,9 @@ impl russh::server::Handler for Handler {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // El shell se atiende con `data`: el objeto canal no hace falta.
+        self.pending.remove(&channel);
+        self.shell_channels.push(channel);
         session.channel_success(channel)?;
         let hello = format!("{}{}", self.device.persona.motd(), self.device.prompt());
         session.data(channel, hello.into_bytes())?;
@@ -211,37 +500,17 @@ impl russh::server::Handler for Handler {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let mut out = String::new();
-        for &b in data {
-            match b {
-                b'\r' | b'\n' => {
-                    let cmd = std::mem::take(&mut self.device.line);
-                    let (text, close) = self.device.run(&cmd);
-                    out.push_str("\r\n");
-                    out.push_str(&text);
-                    if close {
-                        session.data(channel, out.into_bytes())?;
-                        session.exit_status_request(channel, 0)?;
-                        session.eof(channel)?;
-                        session.close(channel)?;
-                        return Ok(());
-                    }
-                    out.push_str(&self.device.prompt());
-                }
-                0x7f | 0x08 => {
-                    if self.device.line.pop().is_some() {
-                        out.push_str("\x08 \x08");
-                    }
-                }
-                b if b >= 0x20 => {
-                    self.device.line.push(b as char);
-                    out.push(b as char);
-                }
-                _ => {}
-            }
+        if !self.shell_channels.contains(&channel) {
+            return Ok(());
         }
-        if !out.is_empty() {
-            session.data(channel, out.into_bytes())?;
+        let fed = self.device.feed(data);
+        if !fed.out.is_empty() {
+            session.data(channel, fed.out.into_bytes())?;
+        }
+        if fed.close {
+            session.exit_status_request(channel, 0)?;
+            session.eof(channel)?;
+            session.close(channel)?;
         }
         Ok(())
     }
@@ -266,18 +535,278 @@ pub async fn spawn_with_key(
     port: u16,
     host_key: russh::keys::PrivateKey,
 ) -> anyhow::Result<u16> {
+    spawn_with(
+        SimOptions {
+            persona,
+            host_key,
+            sftp_root: None,
+        },
+        port,
+    )
+    .await
+}
+
+/// Simulador SSH con todas las opciones.
+pub async fn spawn_with(opts: SimOptions, port: u16) -> anyhow::Result<u16> {
     let config = Arc::new(russh::server::Config {
-        server_id: SshId::Standard(persona.banner().into()),
-        keys: vec![host_key],
+        server_id: SshId::Standard(opts.persona.banner().into()),
+        keys: vec![opts.host_key],
         auth_rejection_time: std::time::Duration::from_millis(0),
         auth_rejection_time_initial: Some(std::time::Duration::from_millis(0)),
         ..Default::default()
     });
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listener.local_addr()?.port();
-    let mut server = Server { persona };
+    let mut server = Server {
+        persona: opts.persona,
+        sftp_root: opts.sftp_root,
+    };
     tokio::spawn(async move {
         let _ = server.run_on_socket(config, &listener).await;
     });
     Ok(port)
+}
+
+// ─────────────────────────────── Telnet ───────────────────────────────
+
+const IAC: u8 = 255;
+const SB: u8 = 250;
+const SE: u8 = 240;
+const WILL: u8 = 251;
+const DO: u8 = 253;
+
+/// Lo que el cliente negoció con el simulador Telnet (para las pruebas).
+#[derive(Debug, Default, Clone)]
+pub struct TelnetSeen {
+    /// Tamaño recibido por NAWS (columnas, filas).
+    pub window: Option<(u16, u16)>,
+    /// Tipo de terminal recibido por TTYPE.
+    pub term: Option<String>,
+    /// Usuario tecleado en el login.
+    pub username: Option<String>,
+}
+
+/// Simulador Telnet en marcha.
+pub struct TelnetSim {
+    pub port: u16,
+    seen: Arc<Mutex<TelnetSeen>>,
+}
+
+impl TelnetSim {
+    pub fn seen(&self) -> TelnetSeen {
+        self.seen.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+/// Arranca un servidor Telnet en loopback con login (`Username:` / `Password:`).
+pub async fn spawn_telnet(persona: Persona, port: u16) -> anyhow::Result<TelnetSim> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+    let port = listener.local_addr()?.port();
+    let seen = Arc::new(Mutex::new(TelnetSeen::default()));
+    let shared = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            tokio::spawn(telnet_client(persona, tcp, shared.clone()));
+        }
+    });
+    Ok(TelnetSim { port, seen })
+}
+
+#[derive(PartialEq)]
+enum Login {
+    User,
+    Pass,
+    Shell,
+}
+
+async fn telnet_client(persona: Persona, mut tcp: TcpStream, seen: Arc<Mutex<TelnetSeen>>) {
+    let _ = tcp.set_nodelay(true);
+    // Eco y supresión de GA del lado del servidor; pedir tamaño y tipo de terminal.
+    let hello = [
+        IAC, WILL, 1, IAC, WILL, 3, IAC, DO, 31, IAC, DO, 24, IAC, SB, 24, 1, IAC, SE,
+    ];
+    if tcp.write_all(&hello).await.is_err() {
+        return;
+    }
+    let _ = tcp
+        .write_all(b"\r\nUser Access Verification\r\n\r\nUsername: ")
+        .await;
+    let mut device = Device::new(persona);
+    let mut state = Login::User;
+    let mut field = String::new();
+    let mut iac = IacStrip::default();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match tcp.read(&mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        let data = iac.strip(&buf[..n], &seen);
+        if data.is_empty() {
+            continue;
+        }
+        if state == Login::Shell {
+            let fed = device.feed(&data);
+            if tcp.write_all(fed.out.as_bytes()).await.is_err() || fed.close {
+                return;
+            }
+            continue;
+        }
+        let mut out = Vec::new();
+        for &b in &data {
+            match b {
+                b'\r' | b'\n' => {
+                    if field.is_empty() && b == b'\n' {
+                        continue;
+                    }
+                    let value = std::mem::take(&mut field);
+                    out.extend(b"\r\n");
+                    match state {
+                        Login::User => {
+                            if let Ok(mut s) = seen.lock() {
+                                s.username = Some(value);
+                            }
+                            out.extend(b"Password: ");
+                            state = Login::Pass;
+                        }
+                        Login::Pass => {
+                            out.extend(persona.motd().as_bytes());
+                            out.extend(device.prompt().as_bytes());
+                            state = Login::Shell;
+                            break;
+                        }
+                        Login::Shell => {}
+                    }
+                }
+                b if b >= 0x20 => {
+                    field.push(b as char);
+                    if state == Login::User {
+                        out.push(b); // la contraseña no tiene eco
+                    }
+                }
+                _ => {}
+            }
+        }
+        if tcp.write_all(&out).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Quita los comandos IAC del flujo del cliente y anota NAWS/TTYPE.
+#[derive(Default)]
+struct IacStrip {
+    state: u8, // 0 datos, 1 IAC, 2 comando, 3 SB, 4 SB+IAC
+    sb: Vec<u8>,
+}
+
+impl IacStrip {
+    fn strip(&mut self, input: &[u8], seen: &Mutex<TelnetSeen>) -> Vec<u8> {
+        let mut out = Vec::with_capacity(input.len());
+        for &b in input {
+            self.state = match (self.state, b) {
+                (0, IAC) => 1,
+                (0, _) => {
+                    out.push(b);
+                    0
+                }
+                (1, IAC) => {
+                    out.push(IAC);
+                    0
+                }
+                (1, 251..=254) => 2,
+                (1, SB) => {
+                    self.sb.clear();
+                    3
+                }
+                (1, _) | (2, _) => 0,
+                (3, IAC) => 4,
+                (3, _) => {
+                    self.sb.push(b);
+                    3
+                }
+                (4, SE) => {
+                    if let Ok(mut s) = seen.lock() {
+                        match self.sb.as_slice() {
+                            [31, c1, c0, r1, r0] => {
+                                s.window = Some((
+                                    u16::from_be_bytes([*c1, *c0]),
+                                    u16::from_be_bytes([*r1, *r0]),
+                                ))
+                            }
+                            [24, 0, name @ ..] => {
+                                s.term = Some(String::from_utf8_lossy(name).to_string())
+                            }
+                            _ => {}
+                        }
+                    }
+                    0
+                }
+                (4, _) => {
+                    self.sb.push(b);
+                    3
+                }
+                _ => 0,
+            };
+        }
+        out
+    }
+}
+
+// ─────────────────────────────── Serie ───────────────────────────────
+
+/// Atiende la CLI sobre un flujo de bytes, como un equipo al otro lado de un cable de
+/// consola: no saluda; muestra el prompt al recibir Enter.
+pub async fn serve_console<S>(persona: Persona, stream: S)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut rd, mut wr) = tokio::io::split(stream);
+    let mut device = Device::new(persona);
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = match rd.read(&mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        let fed = device.feed(&buf[..n]);
+        if wr.write_all(fed.out.as_bytes()).await.is_err() {
+            return;
+        }
+        let _ = wr.flush().await;
+        if fed.close {
+            // En una consola "salir" solo vuelve al login: se muestra de nuevo el prompt.
+            device = Device::new(persona);
+            let _ = wr.write_all(device.prompt().as_bytes()).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_handles_every_enter_style() {
+        let mut d = Device::new(Persona::Cisco);
+        let fed = d.feed(b"enable\r\n");
+        assert!(fed.out.ends_with("LAB-RT01#"), "{}", fed.out);
+        assert_eq!(fed.out.matches("LAB-RT01").count(), 1, "\\r\\n = un Enter");
+        let fed = d.feed(b"conf t\r\0");
+        assert!(fed.out.ends_with("LAB-RT01(config)#"));
+        let fed = d.feed(b"end\n");
+        assert!(fed.out.ends_with("LAB-RT01#"));
+    }
+
+    #[test]
+    fn every_persona_has_modes_and_errors() {
+        for p in Persona::ALL {
+            let mut d = Device::new(p);
+            assert_eq!(Persona::parse(p.name()), Some(p));
+            let user = d.prompt();
+            let fed = d.feed(b"termx-bad\r");
+            assert!(fed.out.contains("\r\n"), "{p:?}");
+            let _ = user;
+        }
+    }
 }

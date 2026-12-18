@@ -1,0 +1,10 @@
+[package]
+name = "termx-core"
+description = "Tipos comunes de TermX compartidos por los transportes (SSH, Telnet, Serial)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes = { workspace = true }

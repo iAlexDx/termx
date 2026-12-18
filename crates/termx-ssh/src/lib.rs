@@ -10,14 +10,19 @@
 //!
 //! * Verificar la llave del host: fija (`Pinned`) o con un verificador asíncrono
 //!   (`Verify`), que en la app es `known_hosts` propio + pregunta al usuario (TOFU).
+//! * Saltar por uno o varios bastiones (ProxyJump encadenado): cada salto abre un canal
+//!   `direct-tcpip` en el anterior y la siguiente conexión SSH viaja dentro de él.
+//! * Túneles locales (`-L`), remotos (`-R`) y dinámicos (`-D`, SOCKS5): ver [`forward`].
 //!
 //! Nada aquí bloquea: cada sesión vive en tareas Tokio propias y la UI solo
 //! recibe mensajes.
 
+pub mod forward;
 pub mod known_hosts;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -25,6 +30,8 @@ use russh::client::{self, Handle, Msg};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, decode_secret_key, load_secret_key};
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect, Preferred, cipher, kex};
 use tokio::sync::mpsc;
+
+pub use termx_core::TermEvent as PtyEvent;
 
 /// Errores de la capa SSH.
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +48,25 @@ pub enum SshError {
     HostKeyRejected(String),
     #[error("el canal PTY se cerró")]
     ChannelClosed,
+    /// Falló un salto intermedio (bastión) o la conexión a través de él.
+    #[error("salto {hop}: {source}")]
+    Jump { hop: String, source: Box<SshError> },
+    #[error("error de E/S: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("túnel: {0}")]
+    Forward(String),
+    #[error("{0}")]
+    Unsupported(String),
+}
+
+impl SshError {
+    /// El error de fondo, sin los envoltorios de salto (para clasificarlo).
+    pub fn root(&self) -> &SshError {
+        match self {
+            Self::Jump { source, .. } => source.root(),
+            other => other,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, SshError>;
@@ -113,6 +139,17 @@ pub struct SshConfig {
     pub legacy_algorithms: bool,
     pub keepalive: Option<Duration>,
     pub term: String,
+    /// Bastiones por los que pasar, en orden (el primero se conecta por TCP). Cada uno
+    /// usa su propia autenticación y su propia política de llave de host. El campo
+    /// `jump` de cada salto se ignora.
+    pub jump: Vec<SshConfig>,
+}
+
+impl SshConfig {
+    /// `usuario@host:puerto`, para mensajes y logs.
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}", self.user, self.host, self.port)
+    }
 }
 
 impl SshConfig {
@@ -126,6 +163,7 @@ impl SshConfig {
             legacy_algorithms: false,
             keepalive: Some(Duration::from_secs(30)),
             term: "xterm-256color".into(),
+            jump: Vec::new(),
         }
     }
 }
@@ -137,7 +175,11 @@ struct ClientHandler {
     banner: Arc<OnceLock<String>>,
     host_key: HostKeyPolicy,
     seen_fingerprint: Arc<OnceLock<String>>,
+    remote_forwards: RemoteForwards,
 }
+
+/// Túneles remotos activos: (dirección, puerto) en el servidor → destino local.
+pub(crate) type RemoteForwards = Arc<Mutex<HashMap<(String, u32), forward::RemoteTarget>>>;
 
 impl client::Handler for ClientHandler {
     type Error = SshError;
@@ -183,6 +225,47 @@ impl client::Handler for ClientHandler {
         let _ = self.banner.set(id);
         Ok(())
     }
+
+    /// Conexión entrante por un túnel remoto (`-R`): se reenvía al destino local.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        let target = self.remote_forwards.lock().ok().and_then(|map| {
+            map.get(&(connected_address.to_string(), connected_port))
+                .or_else(|| {
+                    // Algunos servidores informan otra forma de la dirección
+                    // (`localhost` ↔ `127.0.0.1`): basta con el puerto.
+                    map.iter()
+                        .find(|((_, p), _)| *p == connected_port)
+                        .map(|(_, t)| t)
+                })
+                .cloned()
+        });
+        match target {
+            Some(target) => {
+                reply.accept().await;
+                tokio::spawn(forward::serve_remote(channel, target));
+            }
+            None => {
+                tracing::warn!(
+                    connected_address,
+                    connected_port,
+                    "túnel remoto desconocido"
+                );
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await;
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn auth_with_key(
@@ -198,66 +281,134 @@ async fn auth_with_key(
 }
 
 /// Conexión SSH autenticada. Puede multiplexar varios canales (PTY, SFTP, túneles).
+/// Si se llegó por bastiones, mantiene vivas sus conexiones mientras viva esta.
 pub struct SshConnection {
+    // El orden importa al soltar: primero el destino, luego los saltos.
     handle: Handle<ClientHandler>,
+    jumps: Vec<Handle<ClientHandler>>,
     banner: String,
     host_fingerprint: Option<String>,
+    remote_forwards: RemoteForwards,
+}
+
+fn client_config(cfg: &SshConfig) -> Arc<client::Config> {
+    let mut preferred = Preferred::default();
+    if cfg.legacy_algorithms {
+        let mut kex_list = preferred.kex.to_vec();
+        kex_list.extend([kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1]);
+        let mut ciphers = preferred.cipher.to_vec();
+        ciphers.extend([
+            cipher::AES_256_CBC,
+            cipher::AES_192_CBC,
+            cipher::AES_128_CBC,
+        ]);
+        preferred.kex = kex_list.into();
+        preferred.cipher = ciphers.into();
+    }
+    Arc::new(client::Config {
+        keepalive_interval: cfg.keepalive,
+        nodelay: true, // latencia mínima en sesiones interactivas
+        preferred,
+        ..Default::default()
+    })
+}
+
+/// Una conexión autenticada (un salto o el destino).
+struct Hop {
+    handle: Handle<ClientHandler>,
+    banner: String,
+    fingerprint: Option<String>,
+}
+
+/// Conecta y autentica un salto. `via` = conexión anterior de la cadena (bastión).
+async fn connect_hop(
+    cfg: &SshConfig,
+    via: Option<&Handle<ClientHandler>>,
+    remote_forwards: RemoteForwards,
+) -> Result<Hop> {
+    let config = client_config(cfg);
+    let banner = Arc::new(OnceLock::new());
+    let seen_fingerprint = Arc::new(OnceLock::new());
+    let handler = ClientHandler {
+        host: cfg.host.clone(),
+        port: cfg.port,
+        banner: banner.clone(),
+        host_key: cfg.host_key.clone(),
+        seen_fingerprint: seen_fingerprint.clone(),
+        remote_forwards,
+    };
+
+    let mut handle = match via {
+        None => client::connect(config, (cfg.host.as_str(), cfg.port), handler).await?,
+        Some(bastion) => {
+            // Canal direct-tcpip en el bastión → el SSH del siguiente salto viaja dentro.
+            let channel = bastion
+                .channel_open_direct_tcpip(cfg.host.clone(), cfg.port.into(), "127.0.0.1", 0)
+                .await?;
+            client::connect_stream(config, channel.into_stream(), handler).await?
+        }
+    };
+
+    let auth = match &cfg.auth {
+        SshAuth::Password(pw) => handle.authenticate_password(&cfg.user, pw).await?,
+        SshAuth::PrivateKey { path, passphrase } => {
+            let key = load_secret_key(path, passphrase.as_deref())?;
+            auth_with_key(&mut handle, &cfg.user, key).await?
+        }
+        SshAuth::PrivateKeyPem { pem, passphrase } => {
+            let key = decode_secret_key(pem, passphrase.as_deref())?;
+            auth_with_key(&mut handle, &cfg.user, key).await?
+        }
+    };
+    if !auth.success() {
+        return Err(SshError::AuthRejected);
+    }
+    Ok(Hop {
+        handle,
+        banner: banner.get().cloned().unwrap_or_default(),
+        fingerprint: seen_fingerprint.get().cloned(),
+    })
 }
 
 impl SshConnection {
+    /// Conecta al destino, pasando antes por `cfg.jump` si hay bastiones.
     pub async fn connect(cfg: &SshConfig) -> Result<Self> {
-        let mut preferred = Preferred::default();
-        if cfg.legacy_algorithms {
-            let mut kex_list = preferred.kex.to_vec();
-            kex_list.extend([kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1]);
-            let mut ciphers = preferred.cipher.to_vec();
-            ciphers.extend([
-                cipher::AES_256_CBC,
-                cipher::AES_192_CBC,
-                cipher::AES_128_CBC,
-            ]);
-            preferred.kex = kex_list.into();
-            preferred.cipher = ciphers.into();
+        let remote_forwards = RemoteForwards::default();
+        let mut jumps: Vec<Handle<ClientHandler>> = Vec::with_capacity(cfg.jump.len());
+        for hop in &cfg.jump {
+            let connected = connect_hop(hop, jumps.last(), RemoteForwards::default())
+                .await
+                .map_err(|e| SshError::Jump {
+                    hop: hop.label(),
+                    source: Box::new(e),
+                })?;
+            jumps.push(connected.handle);
         }
-        let config = Arc::new(client::Config {
-            keepalive_interval: cfg.keepalive,
-            nodelay: true, // latencia mínima en sesiones interactivas
-            preferred,
-            ..Default::default()
-        });
-
-        let banner = Arc::new(OnceLock::new());
-        let seen_fingerprint = Arc::new(OnceLock::new());
-        let handler = ClientHandler {
-            host: cfg.host.clone(),
-            port: cfg.port,
-            banner: banner.clone(),
-            host_key: cfg.host_key.clone(),
-            seen_fingerprint: seen_fingerprint.clone(),
-        };
-
-        let mut handle = client::connect(config, (cfg.host.as_str(), cfg.port), handler).await?;
-
-        let auth = match &cfg.auth {
-            SshAuth::Password(pw) => handle.authenticate_password(&cfg.user, pw).await?,
-            SshAuth::PrivateKey { path, passphrase } => {
-                let key = load_secret_key(path, passphrase.as_deref())?;
-                auth_with_key(&mut handle, &cfg.user, key).await?
-            }
-            SshAuth::PrivateKeyPem { pem, passphrase } => {
-                let key = decode_secret_key(pem, passphrase.as_deref())?;
-                auth_with_key(&mut handle, &cfg.user, key).await?
-            }
-        };
-        if !auth.success() {
-            return Err(SshError::AuthRejected);
-        }
-
+        let target = connect_hop(cfg, jumps.last(), remote_forwards.clone())
+            .await
+            .map_err(|e| match (jumps.is_empty(), e) {
+                // Si el bastión no pudo abrir el canal hacia el destino, decirlo.
+                (false, SshError::Russh(russh::Error::ChannelOpenFailure(f))) => SshError::Jump {
+                    hop: cfg.jump.last().map(SshConfig::label).unwrap_or_default(),
+                    source: Box::new(SshError::Forward(format!(
+                        "el bastión no pudo abrir {}:{} ({f:?})",
+                        cfg.host, cfg.port
+                    ))),
+                },
+                (_, e) => e,
+            })?;
         Ok(Self {
-            handle,
-            banner: banner.get().cloned().unwrap_or_default(),
-            host_fingerprint: seen_fingerprint.get().cloned(),
+            handle: target.handle,
+            jumps,
+            banner: target.banner,
+            host_fingerprint: target.fingerprint,
+            remote_forwards,
         })
+    }
+
+    /// Número de bastiones atravesados.
+    pub fn jump_count(&self) -> usize {
+        self.jumps.len()
     }
 
     /// Banner de identificación del servidor, p. ej. `SSH-2.0-HUAWEI-1.5`.
@@ -317,23 +468,60 @@ impl SshConnection {
         })
     }
 
+    /// Abre un canal con el subsistema `sftp` (para `termx-sftp`).
+    pub async fn open_subsystem(&self, name: &str) -> Result<russh::ChannelStream<Msg>> {
+        let mut channel = self.handle.channel_open_session().await?;
+        channel.request_subsystem(true, name).await?;
+        // Esperar la respuesta: sin esto, un servidor que no ofrece el subsistema
+        // solo se notaría al agotar el tiempo del primer paquete.
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => return Ok(channel.into_stream()),
+                Some(ChannelMsg::Failure) | None => {
+                    return Err(SshError::Unsupported(format!(
+                        "el servidor no ofrece el subsistema {name}"
+                    )));
+                }
+                Some(_) => continue,
+            }
+        }
+    }
+
+    /// Canal `direct-tcpip` hacia `host:port` desde el servidor (túneles locales y SOCKS).
+    pub async fn open_direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+        originator: std::net::SocketAddr,
+    ) -> Result<russh::ChannelStream<Msg>> {
+        let channel = self
+            .handle
+            .channel_open_direct_tcpip(
+                host.to_string(),
+                port.into(),
+                originator.ip().to_string(),
+                originator.port().into(),
+            )
+            .await?;
+        Ok(channel.into_stream())
+    }
+
+    /// `true` si la conexión con el servidor sigue abierta.
+    pub fn is_open(&self) -> bool {
+        !self.handle.is_closed()
+    }
+
     pub async fn disconnect(&self) -> Result<()> {
         self.handle
             .disconnect(Disconnect::ByApplication, "bye", "es")
             .await?;
+        for jump in self.jumps.iter().rev() {
+            let _ = jump
+                .disconnect(Disconnect::ByApplication, "bye", "es")
+                .await;
+        }
         Ok(())
     }
-}
-
-/// Evento de salida del PTY.
-#[derive(Debug, Clone)]
-pub enum PtyEvent {
-    Data(Bytes),
-    /// `clean = false`: la conexión se perdió sin que el servidor cerrara el canal.
-    Closed {
-        exit_status: Option<u32>,
-        clean: bool,
-    },
 }
 
 /// Sesión interactiva: un receptor de eventos y un escritor clonable.
