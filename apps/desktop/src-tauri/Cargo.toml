@@ -1,0 +1,25 @@
+[package]
+name = "termx-desktop"
+description = "TermX: aplicación de escritorio (Tauri v2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "termx_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+termx-session = { workspace = true }
+termx-ssh = { workspace = true }
+tauri = { version = "2.13", features = [] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

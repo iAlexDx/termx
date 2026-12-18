@@ -118,21 +118,6 @@ fn publish(tx: &watch::Sender<Fingerprint>, changed: Option<Fingerprint>) {
     }
 }
 
-/// Puente entre el mundo del fingerprinting y el DTO del módulo de IA.
-/// Vive en la app, no en ninguno de los dos crates: así permanecen desacoplados.
-#[cfg(feature = "ai")]
-pub fn to_ai_context(s: &SessionSnapshot) -> termx_ai::DeviceContext {
-    let fp = &s.fingerprint;
-    let name = |v: &dyn std::fmt::Debug| format!("{v:?}");
-    termx_ai::DeviceContext {
-        vendor: name(&fp.vendor),
-        os: name(&fp.os),
-        mode: name(&fp.mode),
-        hostname: fp.hostname.clone(),
-        recent_output: s.recent_lines.clone(),
-    }
-}
-
 /// Texto corto para título de ventana / barra de estado.
 pub fn status_line(fp: &Fingerprint) -> String {
     format!(

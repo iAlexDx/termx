@@ -1,0 +1,19 @@
+[package]
+name = "termx-session"
+description = "Sesiones de TermX: SSH/PTY + actor de fingerprinting + salida agrupada para la UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+termx-fingerprint = { workspace = true }
+termx-ssh = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+termx-testkit = { workspace = true }
+serde_json = { workspace = true }

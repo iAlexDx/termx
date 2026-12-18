@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Ventana principal: solo los permisos básicos del núcleo. Los comandos de sesión son propios de la app.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
