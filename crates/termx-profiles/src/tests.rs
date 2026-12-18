@@ -420,7 +420,7 @@ fn tunnels_are_validated_and_inherited() {
         )
         .unwrap();
     let rt = session(&mut s, Some(&folder), "rt", host("r"));
-    assert_eq!(s.resolve(&rt).unwrap().tunnels, [web.clone()]);
+    assert_eq!(s.resolve(&rt).unwrap().tunnels, std::slice::from_ref(&web));
 
     let bad = TunnelSpec {
         dest_host: String::new(),

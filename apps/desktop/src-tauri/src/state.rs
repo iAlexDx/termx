@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use termx_profiles::ProfileStore;
+use termx_profiles::snippets::SnippetStore;
 use termx_session::SessionHandle;
+use termx_sftp::SftpClient;
+use termx_ssh::forward::{Forward, ForwardSpec};
 use termx_ssh::known_hosts::{HostKeyDecision, KnownHosts};
 use termx_vault::Vault;
 use tokio::sync::oneshot;
@@ -32,6 +35,68 @@ impl Paths {
     pub fn logs(&self) -> PathBuf {
         self.dir.join("logs")
     }
+    pub fn snippets(&self) -> PathBuf {
+        self.dir.join("snippets.json")
+    }
+}
+
+/// Túnel abierto en una sesión.
+pub struct LiveTunnel {
+    pub id: u32,
+    /// `true` si vino del perfil (se vuelve a abrir al reconectar).
+    pub from_profile: bool,
+    pub forward: Forward,
+}
+
+/// Sesión abierta y lo que cuelga de su conexión SSH: túneles y cliente SFTP.
+pub struct LiveSession {
+    pub handle: SessionHandle,
+    pub tunnels: Mutex<Vec<LiveTunnel>>,
+    next_tunnel: AtomicU32,
+    /// Se abre la primera vez que el panel SFTP lo pide.
+    pub sftp: tokio::sync::Mutex<Option<Arc<SftpClient>>>,
+}
+
+impl LiveSession {
+    pub fn new(handle: SessionHandle) -> Self {
+        Self {
+            handle,
+            tunnels: Mutex::default(),
+            next_tunnel: AtomicU32::new(0),
+            sftp: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    pub fn add_tunnel(&self, forward: Forward, from_profile: bool) -> u32 {
+        let id = self.next_tunnel.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Ok(mut t) = self.tunnels.lock() {
+            t.push(LiveTunnel {
+                id,
+                from_profile,
+                forward,
+            });
+        }
+        id
+    }
+
+    pub fn take_tunnel(&self, id: u32) -> Option<Forward> {
+        let mut t = self.tunnels.lock().ok()?;
+        let i = t.iter().position(|x| x.id == id)?;
+        Some(t.remove(i).forward)
+    }
+
+    pub fn has_tunnel(&self, spec: &ForwardSpec) -> bool {
+        self.tunnels
+            .lock()
+            .is_ok_and(|t| t.iter().any(|x| &x.forward.spec == spec))
+    }
+}
+
+impl std::ops::Deref for LiveSession {
+    type Target = SessionHandle;
+    fn deref(&self) -> &SessionHandle {
+        &self.handle
+    }
 }
 
 /// Estado global de la app. Cada lock se toma solo lo que dura una operación corta:
@@ -39,13 +104,18 @@ impl Paths {
 pub struct AppState {
     pub paths: Paths,
     next_id: AtomicU32,
-    sessions: RwLock<HashMap<SessionId, Arc<SessionHandle>>>,
+    sessions: RwLock<HashMap<SessionId, Arc<LiveSession>>>,
     /// `None` = bloqueada (la clave no está en memoria).
     pub vault: Mutex<Option<Vault>>,
     pub profiles: Mutex<ProfileStore>,
     pub profiles_save: tokio::sync::Mutex<()>,
     pub known_hosts: Arc<KnownHosts>,
     pub host_key_prompts: HostKeyPrompts,
+    pub snippets: Mutex<SnippetStore>,
+    pub snippets_save: tokio::sync::Mutex<()>,
+    /// Transferencias SFTP en curso: id → bandera de cancelación.
+    pub transfers: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+    next_transfer: AtomicU32,
 }
 
 impl AppState {
@@ -60,8 +130,18 @@ impl AppState {
             let _ = std::fs::rename(paths.profiles(), backup);
             ProfileStore::default()
         });
+        let snippets = SnippetStore::load(&paths.snippets()).unwrap_or_else(|e| {
+            let backup = paths.snippets().with_extension("dañado.json");
+            tracing::error!(error = %e, backup = %backup.display(), "snippets ilegibles");
+            let _ = std::fs::rename(paths.snippets(), backup);
+            SnippetStore::default()
+        });
         Self {
             known_hosts: Arc::new(KnownHosts::new(paths.known_hosts())),
+            snippets: Mutex::new(snippets),
+            snippets_save: tokio::sync::Mutex::new(()),
+            transfers: Mutex::default(),
+            next_transfer: AtomicU32::new(0),
             paths,
             next_id: AtomicU32::new(0),
             sessions: RwLock::default(),
@@ -72,22 +152,38 @@ impl AppState {
         }
     }
 
-    pub fn insert(&self, session: SessionHandle) -> SessionId {
+    pub fn insert(&self, session: Arc<LiveSession>) -> SessionId {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         self.sessions
             .write()
             .expect("lock de sesiones envenenado")
-            .insert(id, Arc::new(session));
+            .insert(id, session);
         id
     }
 
     /// El lock se suelta antes de devolver: ninguna sesión espera por otra.
-    pub fn get(&self, id: SessionId) -> Option<Arc<SessionHandle>> {
+    pub fn get(&self, id: SessionId) -> Option<Arc<LiveSession>> {
         self.sessions.read().ok()?.get(&id).cloned()
     }
 
-    pub fn remove(&self, id: SessionId) -> Option<Arc<SessionHandle>> {
+    pub fn remove(&self, id: SessionId) -> Option<Arc<LiveSession>> {
         self.sessions.write().ok()?.remove(&id)
+    }
+
+    /// Registra una transferencia y devuelve su id y su bandera de cancelación.
+    pub fn new_transfer(&self) -> (u32, Arc<AtomicBool>) {
+        let id = self.next_transfer.fetch_add(1, Ordering::Relaxed) + 1;
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut t) = self.transfers.lock() {
+            t.insert(id, flag.clone());
+        }
+        (id, flag)
+    }
+
+    pub fn end_transfer(&self, id: u32) {
+        if let Ok(mut t) = self.transfers.lock() {
+            t.remove(&id);
+        }
     }
 }
 
