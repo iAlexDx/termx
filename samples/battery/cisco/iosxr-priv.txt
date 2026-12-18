@@ -1,0 +1,10 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: PE1-XR
+#! note: IOS XR antepone RP/0/RSP0/CPU0: al nombre
+RP/0/RSP0/CPU0:PE1-XR#show ipv4 interface brief
+Thu Dec 18 10:15:22.123 UTC
+
+Interface                      IP-Address      Status          Protocol Vrf-Name
+Loopback0                      192.0.2.11      Up              Up       default
+RP/0/RSP0/CPU0:PE1-XR#

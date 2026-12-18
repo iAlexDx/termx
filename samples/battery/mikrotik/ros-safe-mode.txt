@@ -1,0 +1,7 @@
+#! vendor: mikrotik
+#! mode: user
+#! host: MikroTik
+#! note: modo seguro de RouterOS (Ctrl+X)
+[admin@MikroTik] > 
+[Safe Mode taken]
+[admin@MikroTik] <SAFE> 

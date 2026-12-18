@@ -1,0 +1,5 @@
+#! vendor: fortinet
+#! mode: privileged
+#! host: FGT-RO
+#! note: administrador de solo lectura
+FGT-RO $ 

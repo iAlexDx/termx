@@ -1,0 +1,6 @@
+#! vendor: mikrotik
+#! mode: config
+#! host: RB5009
+[admin@RB5009] /ip route> add dst-address=
+syntax error (line 1 column 17)
+[admin@RB5009] /ip route> 

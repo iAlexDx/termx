@@ -1,0 +1,13 @@
+#! vendor: hp_comware
+#! mode: user
+#! host: HPE-5510
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+#! note: el MOTD de HPE llega antes del prompt del nuevo equipo
+ops@bastion:~$ ssh admin@10.0.0.7
+admin@10.0.0.7's password:
+
+******************************************************************************
+* Copyright (c) 2010-2026 Hewlett Packard Enterprise Development LP          *
+******************************************************************************
+
+<HPE-5510>

@@ -1,0 +1,7 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: C9300-48
+C9300-48#show version | include Software
+Cisco IOS XE Software, Version 17.09.04a
+Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)
+C9300-48#

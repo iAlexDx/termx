@@ -1,0 +1,9 @@
+#! vendor: huawei
+#! mode: user
+#! host: PE-HW-01
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+ops@bastion:~$ foo
+bash: foo: command not found
+ops@bastion:~$ ssh 10.0.0.1
+
+<PE-HW-01>

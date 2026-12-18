@@ -1,0 +1,5 @@
+#! vendor: nokia
+#! mode: config
+#! host: PE-2
+*A:PE-2>config>service# vprn 100 customer 1 create
+*A:PE-2>config>service>vprn# 

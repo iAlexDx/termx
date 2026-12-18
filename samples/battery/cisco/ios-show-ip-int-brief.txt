@@ -1,0 +1,9 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: LAB-RT01
+LAB-RT01#show ip interface brief
+Interface              IP-Address      OK? Method Status                Protocol
+GigabitEthernet0/0     10.0.0.1        YES NVRAM  up                    up
+GigabitEthernet0/1     unassigned      YES NVRAM  administratively down down
+Loopback0              192.0.2.1       YES NVRAM  up                    up
+LAB-RT01#

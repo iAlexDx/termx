@@ -1,0 +1,8 @@
+#! vendor: cisco
+#! mode: config
+#! host: PE-RT02
+#! note: sin banner (Telnet)
+PE-RT02#conf t
+Enter configuration commands, one per line.  End with CNTL/Z.
+PE-RT02(config)#router ospf 1
+PE-RT02(config-router)#

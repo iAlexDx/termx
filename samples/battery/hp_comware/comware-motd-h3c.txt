@@ -1,0 +1,11 @@
+#! vendor: hp_comware
+#! mode: user
+#! host: H3C
+#! note: MOTD de New H3C
+******************************************************************************
+* Copyright (c) 2004-2026 New H3C Technologies Co., Ltd. All rights reserved.*
+* Without the owner's prior written consent,                                 *
+* no decompiling or reverse-engineering shall be allowed.                    *
+******************************************************************************
+
+<H3C>

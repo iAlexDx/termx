@@ -1,0 +1,12 @@
+#! vendor: hp_aruba
+#! mode: privileged
+#! host: 6300-AGG
+#! banner: SSH-2.0-OpenSSH_8.0
+#! note: MOTD de AOS-CX
+Last login: 2026-12-18 09:58:11 from 10.0.0.50
+User "admin" has logged in 2 times in the past 30 days
+
+ArubaOS-CX
+(c) Copyright 2017-2026 Hewlett Packard Enterprise Development LP
+
+6300-AGG# 

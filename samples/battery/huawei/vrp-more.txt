@@ -1,0 +1,11 @@
+#! vendor: huawei
+#! mode: user
+#! host: S6730-AGG1
+<S6730-AGG1>display interface brief
+PHY: Physical
+*down: administratively down
+Interface                   PHY   Protocol  InUti OutUti   inErrors  outErrors
+GigabitEthernet0/0/1        up    up        0.01%  0.02%          0          0
+  ---- More ----\e[42D                                          \e[42D
+GigabitEthernet0/0/2        down  down         0%     0%          0          0
+<S6730-AGG1>

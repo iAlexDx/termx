@@ -1,0 +1,5 @@
+#! vendor: nokia
+#! mode: config
+#! host: PE-1
+*A:PE-1# configure port 1/1/1
+*A:PE-1>config>port# 

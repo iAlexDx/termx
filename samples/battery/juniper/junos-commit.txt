@@ -1,0 +1,9 @@
+#! vendor: juniper
+#! mode: config
+#! host: srx-branch
+[edit]
+admin@srx-branch# commit
+commit complete
+
+[edit]
+admin@srx-branch# 

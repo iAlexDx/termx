@@ -50,7 +50,9 @@ async fn huawei_banner_prompt_and_mode_change() {
     let got = pump_until(&mut pty, &fp, &mut updates, |f| f.mode == ExecMode::User).await;
     assert_eq!((got.vendor, got.os), (Vendor::Huawei, NetOs::HuaweiVrp));
     assert_eq!(got.hostname.as_deref(), Some("LAB-HW01"));
-    assert_eq!(got.vendor_source, Some(Layer::Handshake)); // banner confirma la familia VRP
+    // El MOTD de VRP («Info: The max number of VTY users…») decide dentro de la familia;
+    // el banner HUAWEI dice lo mismo.
+    assert_eq!(got.vendor_source, Some(Layer::Prompt));
 
     pty.writer.write(&b"system-view\r"[..]).await.unwrap();
     let got = pump_until(&mut pty, &fp, &mut updates, |f| f.mode == ExecMode::Config).await;

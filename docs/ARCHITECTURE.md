@@ -1,6 +1,6 @@
 # TermX · Arquitectura, plan y prueba de concepto
 
-> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 89 tests en verde, incluidas sesiones SSH, Telnet y serie reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta; la Fase 2 añade bastiones encadenados, túneles L/R/D, SFTP, Telnet, puerto serie y snippets.
+> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 104 tests en verde, incluidas sesiones SSH, Telnet y serie reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta; la Fase 2 añade bastiones encadenados, túneles L/R/D, SFTP, Telnet, puerto serie y snippets; la Fase 3 integra el fingerprinting en la interfaz (distintivo y color de pestaña), resalta la salida en tiempo real y añade Multi-Exec con advertencias.
 
 ## 1. Validación del stack tecnológico
 
@@ -86,7 +86,7 @@ TermX se distribuye al menos en **español e inglés**, y cada idioma nuevo debe
 | Capa | Entrada | Ejemplos | Confianza |
 |---|---|---|---|
 | C1 Handshake | Banner `SSH-2.0-…` | `Cisco-1.25`, `HUAWEI-1.5`, `Comware-7.1`, `ROSSSH` | 0.7 (OpenSSH solo 0.25: también lo usan Junos, SR OS, AOS-CX) |
-| C2 Prompt / MOTD | Última línea sin terminar (≤ 256 B) | `<HW>` / `[HW]`, `R1(config)#`, `user@mx>`, `A:PE#`, `[admin@MikroTik] >`, `FGT (interface) #` | 0.8 si la sintaxis es única; 0.6 si es compartida (Cisco/Aruba, Huawei/Comware) |
+| C2 Prompt / MOTD | Última línea sin terminar (≤ 256 B) y textos de bienvenida, `show version` y avisos de modo (`System View: return to User View with Ctrl+Z.` = Comware) | `<HW>` / `[HW]`, `R1(config)#`, `user@mx>`, `A:PE#`, `[admin@MikroTik] >`, `FGT (interface) #` | 0.8 si la sintaxis es única; 0.6 si es compartida (Cisco/Aruba, Huawei/Comware) |
 | C3 Errores | Líneas completas | `% Invalid input detected`, `Error: Unrecognized command`, `syntax error, expecting`, `bad command name` | 0.95 |
 | C4 Manual | Etiqueta de la sesión | Vendor/OS configurado por el usuario | Desempata; con `force` gana siempre |
 
@@ -108,7 +108,7 @@ termx/
 │   │   │   └── src/
 │   │   │       ├── main.rs · lib.rs      # builder, plugins, AppState
 │   │   │       ├── state.rs              ✅ sesiones, bóveda, perfiles, known_hosts · luego AiController, License
-│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key, tunnels, sftp, serial, snippets · luego ai, settings
+│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key, tunnels, sftp, serial, snippets, highlight, multiexec · luego ai, settings
 │   │   │       └── ipc/                  # batcher + Channel<bytes>, tipos exportados a TS
 │   │   └── ui/                   ✅ Vite + React 19 + TypeScript + Tailwind 4
 │   │       └── src/
@@ -116,7 +116,8 @@ termx/
 │   │           ├── features/
 │   │           │   ├── profiles/ · palette/ ✅ árbol con herencia, paleta Ctrl+K
 │   │           │   ├── terminal/         # xterm.js, pestañas, splits, resaltado
-│   │           │   ├── multiexec/        # broadcast con advertencias por vendor/modo
+│   │           │   ├── multiexec/        ✅ comando o teclado espejo a varias sesiones, con advertencias por fabricante/modo
+│   │           │   ├── fingerprint/ · highlight/ ✅ distintivo y menú de fabricante en la pestaña, panel de resaltado
 │   │           │   ├── vault/ · hostkey/ ✅ bóveda, diálogo TOFU, known_hosts
 │   │           │   ├── sftp/ · snippets/ · tunnels/ · serial/ ✅ · settings/
 │   │           │   └── ai/               # ← chunk lazy; no se descarga si IA = OFF
@@ -126,14 +127,15 @@ termx/
 │   └── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos
 ├── crates/
 │   ├── termx-core/               ✅ tipos comunes a los transportes (TermEvent, Protocol)
-│   ├── termx-session/            ✅ sesión SSH/Telnet/serie + actor de fingerprinting + salida agrupada + log con marcas de tiempo + control de flujo
+│   ├── termx-session/            ✅ sesión SSH/Telnet/serie + actor de fingerprinting + salida agrupada + resaltado + log con marcas de tiempo + control de flujo + avisos de Multi-Exec
 │   ├── termx-profiles/           ✅ árbol con herencia (incl. protocolo, bastión, túneles, serie), Ctrl+K, snippets
 │   ├── termx-ssh/                ✅ russh: auth, PTY, banner, legacy, known_hosts (TOFU), ProxyJump encadenado, túneles L/R/D (SOCKS5)
 │   ├── termx-sftp/               ✅ russh-sftp: listar, crear, renombrar, borrar recursivo, subir/bajar con avance y cancelación
 │   ├── termx-serial/             ✅ tokio-serial (sin libudev): lista de puertos, 8N1 configurable, control de flujo
 │   ├── termx-telnet/             ✅ negociación IAC (ECHO, SGA, NAWS, TTYPE), login automático, también vía bastión
 │   ├── termx-fingerprint/        ✅ motor de 4 capas (puro, sin I/O)
-│   ├── termx-highlight/          # reglas regex → ANSI (se desactiva en pantalla alternativa: vim, top)
+│   ├── termx-highlight/          ✅ reglas regex → ANSI (respeta colores del equipo, se desactiva en pantalla alternativa: vim, top), reglas propias
+│   ├── termx-risk/               ✅ riesgo de comandos con reglas locales (Multi-Exec y copiloto IA)
 │   ├── termx-logging/            # logs por sesión con timestamps y rotación
 │   ├── termx-scripting/          # Lua embebido (mlua) + Python externo vía JSON-RPC
 │   ├── termx-vault/              ✅ Argon2id + AES-256-GCM, zeroize · luego exportación portable
@@ -141,7 +143,7 @@ termx/
 │   ├── termx-testkit/            ✅ simulador de 9 equipos: SSH (bastión, túneles, SFTP), Telnet y consola serie
 │   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo
 │       └── src/providers/        ✅ ollama.rs · openai_compat.rs (LM Studio, llama.cpp)
-├── samples/                      ✅ capturas de consola para `termx-poc replay` y tests
+├── samples/                      ✅ capturas de consola para `termx-poc replay` y tests · battery/: 99 capturas etiquetadas (criterio de la Fase 3)
 ├── docs/                         ✅ este documento · ADRs
 └── .github/workflows/          ✅ ci.yml (fmt, clippy, tests en 3 SO) · bundle.yml (instaladores de prueba)
 ```
@@ -157,7 +159,7 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 | **0 · Cimientos** | 1–2 sem | ✅ Workspace, ✅ CI en 3 SO, ✅ esqueleto Tauri con pestañas xterm.js conectadas a `termx-ssh` | ⏳ Conecta a un Linux y a un Cisco reales desde la app (pendiente de probar con equipos) |
 | **1 · MVP núcleo SSH ultrarrápido** | 6–8 sem | ✅ Password y llaves (Ed25519, RSA), ✅ pestañas, ✅ split panes, ✅ árbol de sesiones con herencia, ✅ Ctrl+K, ✅ `known_hosts`, ✅ bóveda v1, ✅ logging con timestamps, ✅ reconexión, ✅ modo legacy | ✅ `cat` de 1 GB sin congelar la UI; ✅ sesión abierta < 1 s en LAN; ⚠️ 50 pestañas < 300 MB (598 MiB en Linux/Xvfb, ver abajo) |
 | **2 · Conectividad** | 5–6 sem | ✅ ProxyJump/bastion encadenado, ✅ port forwarding L/R/D, ✅ panel SFTP con drag & drop, ✅ Serial, ✅ Telnet, ✅ barra de snippets | ✅ Matriz con los 7 fabricantes en verde **en el simulador** (45/45); ⏳ falta repetirla con equipos reales |
-| **3 · Inteligencia pasiva** | 4–5 sem | Fingerprinting integrado (distintivo, color de pestaña), resaltado regex en tiempo real, Multi-Exec con advertencias (sesiones en modo config, fabricantes mezclados) | ≥ 95 % de aciertos sobre la batería de capturas en `samples/` |
+| **3 · Inteligencia pasiva** | 4–5 sem | ✅ Fingerprinting integrado (distintivo, color de pestaña, fabricante a mano), ✅ resaltado regex en tiempo real, ✅ Multi-Exec con advertencias (sesiones en modo config, fabricantes mezclados, sintaxis ajena, comandos peligrosos) | ✅ 99,0 % (98/99) sobre la batería de `samples/battery` **sintética**; ⏳ falta sumar capturas de equipos reales |
 | **4 · IA local opcional** | 4–6 sem | Interruptor maestro, detección de Ollama / LM Studio / llama.cpp, panel copiloto, "Insertar en terminal", explicar error, clasificación de riesgo | Con IA en OFF, 0 MB y 0 % CPU adicionales medidos |
 | **5 · V1.0 comercial** | 4–6 sem | Licencias Free/Pro/Enterprise, scripting Lua/Python, exportación portable de la bóveda, firma de código, instaladores, auto-updater | Instaladores firmados en los 3 SO y licencias verificadas offline |
 | **V2** | continuo | Sincronización cifrada de extremo a extremo, equipos y bóvedas compartidas, SSO, grabación y auditoría de sesiones, adaptadores IA externos con sanitización obligatoria, reglas de fingerprint y resaltado compartibles | — |
@@ -218,6 +220,22 @@ Fuera de la Fase 0 a propósito: `known_hosts` (la app acepta cualquier llave de
 | Pendiente | ⏳ Repetir la matriz con **equipos reales** de los 7 fabricantes y con adaptadores USB-serie reales; ⏳ en Windows, `dragDropEnabled` de Tauri (activo para soltar archivos del sistema) desactiva el drag & drop HTML5 dentro del WebView: mover filas del SFTP y del árbol arrastrando hay que comprobarlo en WebView2 (alternativa: menú «Mover a…»); ⏳ BREAK en serie y reenvío de agente SSH |
 
 Corregido de paso: el fabricante MikroTik se serializaba como `mikro_tik` y la UI esperaba `mikrotik` (salía «?» en la pestaña y el fingerprint manual de MikroTik no se podía guardar). Ahora es `mikrotik` y se sigue aceptando el valor antiguo.
+
+### Estado de la Fase 3
+
+| Punto | Estado |
+|---|---|
+| Batería de capturas | ✅ `samples/battery/`: 99 capturas etiquetadas (fabricante, modo, hostname y banner) de los 7 fabricantes + Linux y 9 saltos entre equipos (bastión → router, servidor de consolas → Junos, Cisco → Telnet a MikroTik…). Incluyen ANSI, paginación `--More--`, redibujados con CR y retroceso, syslog intercalado, IOS XR, ASA, NX-OS, AireOS, ArubaOS-Switch, VRP8, SR OS clásico y MD-CLI, VDOM de FortiGate, BusyBox y Kali. `crates/termx-fingerprint/tests/battery.rs` las pasa enteras y troceadas en fragmentos de 1 a 13 bytes: un caso solo acierta si las dos formas coinciden. **Son capturas escritas a partir de la sintaxis documentada de cada CLI, no grabadas de equipos reales**: para añadir una real basta con copiar la sesión a un `.txt` con la cabecera `#! vendor:` / `#! mode:` |
+| Criterio ≥ 95 % | ✅ 98/99 = **99,0 %** (antes de esta fase, el mismo motor sacaba 83/99 = 83,8 %). El fallo que queda es honesto: un AOS-CX sin banner, MOTD ni errores tiene un prompt idéntico al de Cisco; se resuelve con el fabricante a mano |
+| Mejoras del motor | ✅ Capa C2b de textos (MOTD, `show version`, avisos de modo) con lista de fabricantes que la familia del prompt filtra; se conserva al saltar de equipo si llegó después del último prompt del anterior. ✅ CR sin LF = redibujado de línea. ✅ IOS XR (`RP/0/RSP0/CPU0:PE1#`), AireOS (`(Cisco Controller) >`), BusyBox (`host:~#`), Kali en dos líneas. ✅ Cualquier contexto entre paréntesis es configuración (`(vlan-10)`, `(eth-A1)` de ArubaOS-Switch). ✅ Más errores: ASA, `% Ambiguous command`, `Too many parameters` de VRP/Comware, `MINOR: MGMT_CORE #…` de MD-CLI, `command parse error` de FortiOS |
+| Distintivo y color de pestaña | ✅ Distintivo con el color del fabricante (`CSCO`, `HW`, `JNPR`…) y el modo (`usuario`, `priv`, `CONFIG` en rojo). La pestaña lleva un acento inferior rojo si algún panel está en configuración y ámbar si está en privilegiado. La barra de estado y el tooltip dicen qué capa decidió (`banner SSH`, `prompt / MOTD`, `mensaje de error`, `manual`) |
+| Fabricante a mano | ✅ Clic derecho en la pestaña (o Ctrl+K, «Fabricante de la pestaña: …»): fuerza el fabricante (capa 4 con `force`, distintivo con `*`) o vuelve a la detección automática con la pista del perfil. Se conserva al reconectar |
+| Resaltado en tiempo real | ✅ `termx-highlight` en el camino de salida de `termx-session`, **después** de copiar los bytes al fingerprinting y al log (el log no lleva colores de TermX). VT mínimo: solo pinta texto que el equipo no coloreó (SGR por defecto), se apaga en la pantalla alternativa (`?1049h`, `?1047h`, `?47h`: vim, top, less) y respeta secuencias partidas entre lotes. En volcados grandes retiene la última palabra hasta el lote siguiente (como mucho 10 ms) para no cortar `GigabitEthernet0/1`; el eco del teclado nunca espera. 12 reglas de serie (errores, avisos, syslog por severidad, estados malos/intermedios/buenos, IPv4, IPv6, MAC, interfaces) y reglas propias con color, negrita, mayúsculas y filtro por fabricante. Crate `regex`: sin retroceso, así que una regla mal escrita no puede congelar la sesión. Medido: 108 MiB/s en release, muy por encima de los 28 MiB/s del volcado de la Fase 1 |
+| Configuración del resaltado | ✅ Panel «Resaltado»: interruptor general, encender/apagar cada regla, crear/editar/borrar reglas propias con validación en Rust mientras se escribe. Se guarda en `highlight.json` y llega al momento a todas las sesiones abiertas (canal `watch` con las reglas compiladas) |
+| Multi-Exec | ✅ Barra Multi-Exec (botón de la barra de estado, Ctrl+K o `Ctrl+Shift+B`): destinos de cualquier pestaña con su distintivo, comando de una o varias líneas, o **teclado espejo** (lo que se escribe en el panel enfocado va a todos los destinos). `termx-session::multiexec` avisa de sesiones en modo configuración, fabricantes mezclados, **sintaxis de otro fabricante** (`display` hacia un Cisco, `show` hacia un Huawei), fabricante sin detectar, comando de configuración y comando destructivo (`termx-risk`, compartido con el copiloto IA). Lo grave pide confirmación con botón rojo. Escritura en paralelo; si una sesión falla, las demás siguen y la barra de estado dice a cuáles no llegó |
+| Corregido de paso | ✅ Las pulsaciones podían llegar desordenadas al equipo (cada `invoke` es asíncrono; WebDriver lo provocó: `show ip interfaec`). Ahora hay una sola escritura en vuelo por sesión y lo tecleado mientras tanto se junta. ✅ Una pestaña oculta medía 0×0 y reajustaba el PTY a ~10 columnas: la salida de las pestañas en segundo plano llegaba partida. Ya no se ajusta mientras está oculta. ✅ El título de una conexión rápida incluye el puerto si no es el habitual |
+| Pruebas | ✅ 104 tests (`cargo test --workspace`) + E2E de la app real (`apps/desktop/e2e/phase3.mjs`): Cisco, Huawei y Juniper a la vez; colores de IPv4, estados, interfaces y errores leídos del buffer de xterm.js; sin colores dentro de `pager` (pantalla alternativa); acento rojo de la pestaña Huawei en `system-view`; Multi-Exec con los tres avisos y la confirmación; envío sin confirmación cuando solo hay fabricantes mezclados; teclado espejo; fabricante a mano; regla propia aplicada en caliente; avisos en inglés. `phase1.mjs` y `phase2.mjs` siguen pasando |
+| Pendiente | ⏳ Capturas de **equipos reales** en la batería (sobre todo AOS-CX, ArubaOS-Switch y Comware, los pares que comparten sintaxis); ⏳ snippets hacia los destinos de Multi-Exec; ⏳ importar/exportar reglas de resaltado (previsto en V2 como reglas compartibles) |
 
 ## 5. Prueba de concepto
 

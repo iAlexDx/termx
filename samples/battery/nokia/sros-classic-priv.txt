@@ -1,0 +1,8 @@
+#! vendor: nokia
+#! mode: privileged
+#! host: PE-7750-1
+#! banner: SSH-2.0-OpenSSH_7.4
+TiMOS-C-22.10.R3 cpm/x86_64 Nokia 7750 SR Copyright (c) 2000-2026 Nokia.
+All rights reserved. All use subject to applicable license agreements.
+
+A:PE-7750-1# 

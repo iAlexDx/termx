@@ -22,11 +22,14 @@ termx-profiles = { workspace = true }
 termx-sftp = { workspace = true }
 termx-serial = { workspace = true }
 termx-telnet = { workspace = true }
+termx-highlight = { workspace = true }
+termx-fingerprint = { workspace = true }
 tauri-plugin-dialog = "2"
 async-trait = { workspace = true }
 tauri = { version = "2.13", features = [] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+bytes = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

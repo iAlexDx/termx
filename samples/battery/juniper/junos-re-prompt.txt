@@ -1,0 +1,5 @@
+#! vendor: juniper
+#! mode: user
+#! host: mx480
+#! note: prompt con indicador de motor de rutas
+netops@mx480:RE:0> 

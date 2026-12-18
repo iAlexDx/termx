@@ -1,0 +1,11 @@
+#! vendor: nokia
+#! mode: privileged
+#! host: PE-SR1
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+ops@bastion:~$ ssh admin@10.0.0.31
+
+ SR OS Software
+ Copyright (c) Nokia 2026.  All Rights Reserved.
+
+[/]
+A:admin@PE-SR1# 

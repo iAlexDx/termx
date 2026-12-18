@@ -16,6 +16,7 @@
 
 pub mod fingerprint;
 pub mod log;
+pub mod multiexec;
 mod runtime;
 
 pub use fingerprint::{FingerprintHandle, SessionSnapshot, status_line};

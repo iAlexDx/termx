@@ -1,0 +1,4 @@
+#! vendor: linux
+#! mode: user
+#! host: devbox
+dev@devbox:~/termx (main)$ 

@@ -35,7 +35,15 @@ pub struct FingerprintEngine {
     banner: Option<(Vendor, NetOs, f32)>,
     prompt: Option<PromptMatch>,
     error: Option<Vendor>,
+    /// Capa 2b: MOTD / `show version` / avisos, con el nº de línea en que se vio.
+    text: Option<(&'static [Vendor], u64)>,
     manual: Option<ManualHint>,
+    /// Líneas completas recibidas y línea en la que se aceptó el último prompt.
+    line_no: u64,
+    prompt_line: u64,
+    /// CR sin LF todavía: si llega otro carácter, el cursor volvió al principio de la
+    /// línea y lo que siga la sobrescribe (redibujado del prompt).
+    pending_cr: bool,
 
     current: Fingerprint,
 }
@@ -57,7 +65,11 @@ impl FingerprintEngine {
             banner: None,
             prompt: None,
             error: None,
+            text: None,
             manual,
+            line_no: 0,
+            prompt_line: 0,
+            pending_cr: false,
             current: Fingerprint::default(),
         };
         engine.resolve();
@@ -91,9 +103,14 @@ impl FingerprintEngine {
 
         let mut changed = false;
         for &b in &scratch {
+            if self.pending_cr && b != b'\n' && b != b'\r' {
+                // `\r` seguido de texto: el equipo redibuja la línea desde la columna 0.
+                self.partial.clear();
+            }
+            self.pending_cr = b == b'\r';
             match b {
                 b'\n' => changed |= self.finish_line(),
-                b'\r' => {} // CR+LF habitual; los "redibujados" con CR solo se tratan en el prompt
+                b'\r' => {}
                 0x08 => {
                     self.partial.pop();
                 }
@@ -143,8 +160,12 @@ impl FingerprintEngine {
             if let Some(vendor) = rules::match_error(&line) {
                 self.error = Some(vendor);
                 changed = true;
+            } else if let Some(vendors) = rules::match_text(&line) {
+                self.text = Some((vendors, self.line_no));
+                changed = true;
             }
         }
+        self.line_no += 1;
         if self.lines.len() == self.max_lines {
             self.lines.pop_front();
         }
@@ -180,8 +201,14 @@ impl FingerprintEngine {
         // la evidencia de errores anterior ya no aplica.
         if self.prompt.as_ref().is_some_and(|p| p.family != m.family) {
             self.error = None;
+            // El MOTD del equipo nuevo llega antes que su primer prompt: solo se conserva
+            // lo visto después del último prompt del equipo anterior.
+            if self.text.is_some_and(|(_, at)| at < self.prompt_line) {
+                self.text = None;
+            }
         }
         self.prompt = Some(m);
+        self.prompt_line = self.line_no;
         true
     }
 
@@ -207,8 +234,13 @@ impl FingerprintEngine {
         } else if let Some(family) = family {
             let candidates = family.candidates();
             let fits = |v: &Vendor| candidates.contains(v);
+            let text = self
+                .text
+                .and_then(|(vendors, _)| vendors.iter().copied().find(|v| fits(v)));
             if let Some(v) = self.error.filter(fits) {
                 (v, 0.95, Some(Layer::ErrorHeuristic))
+            } else if let Some(v) = text {
+                (v, 0.9, Some(Layer::Prompt))
             } else if let Some((v, _, _)) = self.banner.filter(|(v, _, _)| fits(v)) {
                 (v, 0.9, Some(Layer::Handshake))
             } else if let Some(m) = manual.filter(|m| fits(&m.vendor)) {
@@ -219,6 +251,8 @@ impl FingerprintEngine {
             }
         } else if let Some(v) = self.error {
             (v, 0.7, Some(Layer::ErrorHeuristic))
+        } else if let Some(&[v]) = self.text.map(|(vendors, _)| vendors) {
+            (v, 0.6, Some(Layer::Prompt))
         } else if let Some((v, _, c)) = self.banner {
             (v, c, Some(Layer::Handshake))
         } else if let Some(m) = manual {

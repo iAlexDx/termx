@@ -1,0 +1,7 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: BR-RT01
+#! banner: SSH-2.0-Cisco-1.25
+BR-RT01>enable
+Password:
+BR-RT01#

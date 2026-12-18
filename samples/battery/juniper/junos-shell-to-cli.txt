@@ -1,0 +1,6 @@
+#! vendor: juniper
+#! mode: user
+#! host: srx
+#! note: del shell de FreeBSD a la CLI de Junos
+root@srx:~ # cli
+root@srx> 

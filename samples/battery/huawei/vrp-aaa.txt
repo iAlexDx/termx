@@ -1,0 +1,6 @@
+#! vendor: huawei
+#! mode: config
+#! host: AC6508
+#! banner: SSH-2.0-HUAWEI-1.5
+[AC6508]aaa
+[AC6508-aaa]

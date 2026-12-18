@@ -1,6 +1,8 @@
 pub mod error;
+pub mod highlight;
 pub mod host_key;
 pub mod known_hosts;
+pub mod multiexec;
 pub mod profiles;
 pub mod serial;
 pub mod session;

@@ -1,0 +1,12 @@
+#! vendor: mikrotik
+#! mode: user
+#! host: MikroTik-OOB
+#! banner: SSH-2.0-Cisco-1.25
+TS-01#telnet 10.9.9.9
+Trying 10.9.9.9 ... Open
+Login: admin
+Password:
+
+  MikroTik RouterOS 6.49.17 (c) 1999-2024       http://www.mikrotik.com/
+
+[admin@MikroTik-OOB] > 

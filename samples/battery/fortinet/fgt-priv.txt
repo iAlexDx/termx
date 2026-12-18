@@ -1,0 +1,4 @@
+#! vendor: fortinet
+#! mode: privileged
+#! host: FGT60F-BR1
+FGT60F-BR1 # 

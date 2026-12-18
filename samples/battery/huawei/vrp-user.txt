@@ -1,0 +1,9 @@
+#! vendor: huawei
+#! mode: user
+#! host: AR6120-BR1
+#! banner: SSH-2.0-HUAWEI-1.5
+Info: The max number of VTY users is 5, and the number
+      of current VTY users on line is 1.
+      The current login time is 2026-12-18 10:02:11.
+
+<AR6120-BR1>

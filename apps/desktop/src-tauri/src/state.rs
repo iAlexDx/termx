@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use termx_fingerprint::ManualHint;
+use termx_highlight::{HighlightConfig, RuleSet};
 use termx_profiles::ProfileStore;
 use termx_profiles::snippets::SnippetStore;
 use termx_session::SessionHandle;
@@ -10,7 +12,7 @@ use termx_sftp::SftpClient;
 use termx_ssh::forward::{Forward, ForwardSpec};
 use termx_ssh::known_hosts::{HostKeyDecision, KnownHosts};
 use termx_vault::Vault;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 pub type SessionId = u32;
 
@@ -38,6 +40,9 @@ impl Paths {
     pub fn snippets(&self) -> PathBuf {
         self.dir.join("snippets.json")
     }
+    pub fn highlight(&self) -> PathBuf {
+        self.dir.join("highlight.json")
+    }
 }
 
 /// Túnel abierto en una sesión.
@@ -55,11 +60,14 @@ pub struct LiveSession {
     next_tunnel: AtomicU32,
     /// Se abre la primera vez que el panel SFTP lo pide.
     pub sftp: tokio::sync::Mutex<Option<Arc<SftpClient>>>,
+    /// Fabricante del perfil (capa 4), para volver a él al quitar el fabricante forzado.
+    pub profile_hint: Option<ManualHint>,
 }
 
 impl LiveSession {
-    pub fn new(handle: SessionHandle) -> Self {
+    pub fn new(handle: SessionHandle, profile_hint: Option<ManualHint>) -> Self {
         Self {
+            profile_hint,
             handle,
             tunnels: Mutex::default(),
             next_tunnel: AtomicU32::new(0),
@@ -113,6 +121,10 @@ pub struct AppState {
     pub host_key_prompts: HostKeyPrompts,
     pub snippets: Mutex<SnippetStore>,
     pub snippets_save: tokio::sync::Mutex<()>,
+    /// Configuración del resaltado y reglas compiladas que leen todas las sesiones.
+    pub highlight: Mutex<HighlightConfig>,
+    pub highlight_save: tokio::sync::Mutex<()>,
+    pub highlight_rules: watch::Sender<Arc<RuleSet>>,
     /// Transferencias SFTP en curso: id → bandera de cancelación.
     pub transfers: Mutex<HashMap<u32, Arc<AtomicBool>>>,
     next_transfer: AtomicU32,
@@ -136,7 +148,17 @@ impl AppState {
             let _ = std::fs::rename(paths.snippets(), backup);
             SnippetStore::default()
         });
+        let highlight = HighlightConfig::load(&paths.highlight()).unwrap_or_else(|e| {
+            let backup = paths.highlight().with_extension("dañado.json");
+            tracing::error!(error = %e, backup = %backup.display(), "resaltado ilegible");
+            let _ = std::fs::rename(paths.highlight(), backup);
+            HighlightConfig::default()
+        });
+        let (highlight_rules, _) = watch::channel(Arc::new(highlight.rule_set()));
         Self {
+            highlight: Mutex::new(highlight),
+            highlight_save: tokio::sync::Mutex::new(()),
+            highlight_rules,
             known_hosts: Arc::new(KnownHosts::new(paths.known_hosts())),
             snippets: Mutex::new(snippets),
             snippets_save: tokio::sync::Mutex::new(()),
@@ -164,6 +186,16 @@ impl AppState {
     /// El lock se suelta antes de devolver: ninguna sesión espera por otra.
     pub fn get(&self, id: SessionId) -> Option<Arc<LiveSession>> {
         self.sessions.read().ok()?.get(&id).cloned()
+    }
+
+    /// Sesiones abiertas con estos ids (las que ya no existen se omiten).
+    pub fn get_many(&self, ids: &[SessionId]) -> Vec<(SessionId, Arc<LiveSession>)> {
+        let Ok(map) = self.sessions.read() else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|id| map.get(id).map(|s| (*id, s.clone())))
+            .collect()
     }
 
     pub fn remove(&self, id: SessionId) -> Option<Arc<LiveSession>> {

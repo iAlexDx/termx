@@ -1,0 +1,6 @@
+#! vendor: fortinet
+#! mode: privileged
+#! host: FG-HQ
+FG-HQ # show ip int br
+Unknown action 0
+FG-HQ # 

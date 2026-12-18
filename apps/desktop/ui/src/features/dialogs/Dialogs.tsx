@@ -1,7 +1,7 @@
 // Diálogos que devuelven una promesa: cualquier componente puede pedir una contraseña
 // o que se desbloquee la bóveda y esperar la respuesta.
 import { createContext, useCallback, useContext, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Modal, btn, btnPrimary, input } from "../../components/ui";
+import { Modal, btn, btnDanger, btnPrimary, input } from "../../components/ui";
 import { VaultUnlock } from "../vault/VaultUnlock";
 import { useT } from "../../i18n";
 
@@ -12,9 +12,16 @@ interface PromptOptions {
   initial?: string;
 }
 
+interface ConfirmOptions {
+  /** Botón rojo (acción peligrosa). */
+  danger?: boolean;
+  /** Texto del botón de aceptar. */
+  ok?: string;
+}
+
 interface Dialogs {
   prompt(opts: PromptOptions): Promise<string | null>;
-  confirm(title: string, message: string): Promise<boolean>;
+  confirm(title: string, message: string, opts?: ConfirmOptions): Promise<boolean>;
   /** Muestra el diálogo de desbloqueo (o creación) de la bóveda. `true` si quedó abierta. */
   unlockVault(reason?: string): Promise<boolean>;
 }
@@ -29,7 +36,7 @@ export const useDialogs = () => {
 
 type Active =
   | { kind: "prompt"; opts: PromptOptions; resolve: (v: string | null) => void }
-  | { kind: "confirm"; title: string; message: string; resolve: (v: boolean) => void }
+  | { kind: "confirm"; title: string; message: string; opts?: ConfirmOptions; resolve: (v: boolean) => void }
   | { kind: "unlock"; reason?: string; resolve: (v: boolean) => void };
 
 export function DialogsProvider({ children, onVaultChanged }: { children: ReactNode; onVaultChanged: () => void }) {
@@ -41,7 +48,7 @@ export function DialogsProvider({ children, onVaultChanged }: { children: ReactN
 
   const api: Dialogs = {
     prompt: (opts) => new Promise((resolve) => push({ kind: "prompt", opts, resolve })),
-    confirm: (title, message) => new Promise((resolve) => push({ kind: "confirm", title, message, resolve })),
+    confirm: (title, message, opts) => new Promise((resolve) => push({ kind: "confirm", title, message, opts, resolve })),
     unlockVault: (reason) => {
       // Varias pestañas que piden la bóveda a la vez comparten un solo diálogo.
       if (!pendingUnlock.current) {
@@ -62,10 +69,11 @@ export function DialogsProvider({ children, onVaultChanged }: { children: ReactN
       )}
       {active?.kind === "confirm" && (
         <Modal title={active.title} onClose={() => { active.resolve(false); pop(); }}>
-          <p className="mb-4 text-sm text-neutral-300">{active.message}</p>
+          <p className="mb-4 whitespace-pre-line text-sm text-neutral-300">{active.message}</p>
           <div className="flex justify-end gap-2">
             <button className={btn} onClick={() => { active.resolve(false); pop(); }}>{t("common.cancel")}</button>
-            <button className={btnPrimary} autoFocus onClick={() => { active.resolve(true); pop(); }}>{t("common.accept")}</button>
+            <button className={active.opts?.danger ? btnDanger : btnPrimary} autoFocus={!active.opts?.danger}
+              onClick={() => { active.resolve(true); pop(); }}>{active.opts?.ok ?? t("common.accept")}</button>
           </div>
         </Modal>
       )}

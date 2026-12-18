@@ -1,0 +1,6 @@
+#! vendor: huawei
+#! mode: config
+#! host: S5735-ACC9
+<S5735-ACC9>system-view immediately
+[S5735-ACC9]interface GigabitEthernet0/0/12
+[S5735-ACC9-GigabitEthernet0/0/12]

@@ -1,0 +1,5 @@
+#! vendor: cisco
+#! mode: config
+#! host: R1
+R1(config)#line vty 0 4
+R1(config-line)#

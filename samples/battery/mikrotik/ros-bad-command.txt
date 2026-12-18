@@ -1,0 +1,6 @@
+#! vendor: mikrotik
+#! mode: user
+#! host: RB4011
+[admin@RB4011] > show run
+bad command name show (line 1 column 1)
+[admin@RB4011] > 

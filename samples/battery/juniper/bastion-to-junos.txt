@@ -1,0 +1,16 @@
+#! vendor: juniper
+#! mode: config
+#! host: MX960-RE0
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+#! note: salto desde un bastión Linux
+\e[01;32mops@bastion\e[00m:\e[01;34m~\e[00m$ ssh netops@10.20.0.1
+Password:
+--- JUNOS 23.4R1.9 built 2024-01-01
+netops@MX960-RE0> show interfaces terse
+                         ^
+syntax error, expecting <command>.
+netops@MX960-RE0> configure
+Entering configuration mode
+
+[edit]
+netops@MX960-RE0# 

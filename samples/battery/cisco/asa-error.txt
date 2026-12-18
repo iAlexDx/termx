@@ -1,0 +1,7 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: asa-edge
+asa-edge# sh int status
+              ^
+ERROR: % Invalid input detected at '^' marker.
+asa-edge# 

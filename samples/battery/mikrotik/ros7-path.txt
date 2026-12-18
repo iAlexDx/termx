@@ -1,0 +1,5 @@
+#! vendor: mikrotik
+#! mode: config
+#! host: hAP-ax3
+[admin@hAP-ax3] > /interface/bridge/port
+[admin@hAP-ax3] /interface/bridge/port> 

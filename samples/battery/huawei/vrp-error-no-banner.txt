@@ -1,0 +1,8 @@
+#! vendor: huawei
+#! mode: user
+#! host: HW-CORE
+#! note: sin banner; el error 'Error:' confirma Huawei frente a Comware
+<HW-CORE>show version
+              ^
+Error: Unrecognized command found at '^' position.
+<HW-CORE>

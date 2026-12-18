@@ -1,0 +1,7 @@
+#! vendor: fortinet
+#! mode: privileged
+#! host: FGT200F
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+ops@bastion:~$ ssh admin@10.0.0.254
+admin@10.0.0.254's password:
+FGT200F # 

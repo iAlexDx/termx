@@ -1,0 +1,12 @@
+#! vendor: hp_aruba
+#! mode: user
+#! host: Aruba-2930F
+#! note: pantalla de bienvenida de ArubaOS-Switch
+Aruba JL256A 2930F-48G-PoEP-4SFPP Switch
+Software revision WC.16.11.0012
+
+(C) Copyright 2023 Hewlett Packard Enterprise Development LP
+
+Press any key to continue
+
+Aruba-2930F> 

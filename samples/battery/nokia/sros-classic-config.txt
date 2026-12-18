@@ -1,0 +1,5 @@
+#! vendor: nokia
+#! mode: config
+#! host: PE-7750-1
+A:PE-7750-1# configure router interface "system"
+*A:PE-7750-1>config>router>if# 

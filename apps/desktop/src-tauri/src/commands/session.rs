@@ -414,7 +414,10 @@ fn lock_err<T>(_: T) -> CmdError {
 
 impl ConnectRequest {
     fn plan(self, state: &AppState) -> Result<Plan, CmdError> {
-        let opts = base_opts(self.cols, self.rows);
+        let opts = SessionOptions {
+            highlight: Some(state.highlight_rules.subscribe()),
+            ..base_opts(self.cols, self.rows)
+        };
         let vault = state.vault.lock().map_err(lock_err)?;
         let profiles = state.profiles.lock().map_err(lock_err)?;
         match self.target {
@@ -529,9 +532,10 @@ pub async fn open_session(
         data: on_data,
         events: on_event,
     };
+    let profile_hint = opts.manual_hint;
     let session = termx_session::open_target(target, opts, sink).await?;
     let info = session.info.clone();
-    let live = Arc::new(LiveSession::new(session));
+    let live = Arc::new(LiveSession::new(session, profile_hint));
     let (tunnels, tunnel_errors) = open_profile_tunnels(&live, tunnels).await;
     let id = state.insert(live);
     Ok(OpenedSession {
@@ -580,6 +584,27 @@ pub async fn resize_session(
     Ok(session(&state, id)?
         .resize(cols.max(1), rows.max(1))
         .await?)
+}
+
+/// Fabricante forzado desde la pestaña (capa 4 con `force`). `None` = volver a la
+/// detección automática (con la pista del perfil, si la tenía).
+#[tauri::command]
+pub async fn session_set_vendor(
+    state: State<'_, AppState>,
+    id: SessionId,
+    vendor: Option<termx_fingerprint::Vendor>,
+) -> Result<(), CmdError> {
+    let s = session(&state, id)?;
+    let hint = match vendor.filter(|v| *v != termx_fingerprint::Vendor::Unknown) {
+        Some(vendor) => Some(termx_fingerprint::ManualHint {
+            vendor,
+            os: termx_fingerprint::NetOs::Unknown,
+            force: true,
+        }),
+        None => s.profile_hint,
+    };
+    s.set_manual_hint(hint).await;
+    Ok(())
 }
 
 #[tauri::command]

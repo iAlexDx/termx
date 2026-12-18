@@ -1,0 +1,6 @@
+#! vendor: cisco
+#! mode: user
+#! host: Router
+Router>s
+% Ambiguous command:  "s"
+Router>

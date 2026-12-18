@@ -386,3 +386,64 @@ async fn flow_control_pauses_until_ui_acks() {
     assert!(rest >= total);
     session.close().await;
 }
+
+#[tokio::test]
+async fn highlight_paints_the_screen_but_not_the_log() {
+    use termx_highlight::{RuleSet, builtin_rules};
+
+    let port = fake_device::spawn(Persona::Cisco, 0).await.unwrap();
+    let dir = temp_dir();
+    let (rules_tx, rules_rx) = tokio::sync::watch::channel(Arc::new(RuleSet::new(builtin_rules())));
+    let opts = SessionOptions {
+        log: Some(LogOptions::in_dir(&dir, "hl", false)),
+        highlight: Some(rules_rx),
+        ..Default::default()
+    };
+    let (s, mut rx) = sink();
+    let session = termx_session::open(&cfg(port), opts, s).await.unwrap();
+    let log_path = PathBuf::from(session.info.log_path.clone().expect("log abierto"));
+    let mut screen = String::new();
+    wait_text(&mut rx, &mut screen, ">").await;
+    session.write("show ip interface brief\r").await.unwrap();
+    wait_text(&mut rx, &mut screen, "Loopback0").await;
+    wait_text(&mut rx, &mut screen, "LAB-RT01>").await;
+    assert!(screen.contains("\x1b[96m10.0.0.1\x1b[0m"), "{screen:?}");
+    assert!(screen.contains("\x1b[31madministratively down\x1b[0m"));
+
+    // Apagar en caliente: las sesiones abiertas dejan de pintar al momento.
+    rules_tx.send(Arc::new(RuleSet::empty())).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut after = String::new();
+    session.write("show ip interface brief\r").await.unwrap();
+    wait_text(&mut rx, &mut after, "Loopback0").await;
+    assert!(!after.contains("\x1b[96m"), "{after:?}");
+
+    // En la pantalla alternativa (vim, top…) no se pinta nada.
+    rules_tx
+        .send(Arc::new(RuleSet::new(builtin_rules())))
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut alt = String::new();
+    session.write("pager\r").await.unwrap();
+    wait_text(&mut rx, &mut alt, "q para salir").await;
+    assert!(alt.contains("Gi0/1 down 10.0.0.1"), "{alt:?}");
+
+    session.close().await;
+    drop(session);
+    let text = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let t = std::fs::read_to_string(&log_path).unwrap_or_default();
+            if t.contains("--- sesión cerrada") {
+                return t;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("el log no se cerró");
+    assert!(text.contains("10.0.0.1"));
+    assert!(
+        !text.contains('\x1b'),
+        "el log no lleva los colores de TermX"
+    );
+}

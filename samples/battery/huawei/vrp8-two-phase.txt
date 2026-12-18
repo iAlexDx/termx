@@ -1,0 +1,9 @@
+#! vendor: huawei
+#! mode: config
+#! host: NE40E-PE1
+#! note: VRP8 con commit en dos fases
+<NE40E-PE1>system-view
+Enter system view, return user view with return command.
+[~NE40E-PE1]interface GigabitEthernet0/3/0
+[~NE40E-PE1-GigabitEthernet0/3/0]description UPLINK
+[*NE40E-PE1-GigabitEthernet0/3/0]

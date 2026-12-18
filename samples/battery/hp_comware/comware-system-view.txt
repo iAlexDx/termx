@@ -1,0 +1,7 @@
+#! vendor: hp_comware
+#! mode: config
+#! host: HPE-5940-CORE
+#! banner: SSH-2.0-Comware-7.1.070
+<HPE-5940-CORE>system-view
+System View: return to User View with Ctrl+Z.
+[HPE-5940-CORE]

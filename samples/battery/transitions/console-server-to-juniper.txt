@@ -1,0 +1,14 @@
+#! vendor: juniper
+#! mode: user
+#! host: ex2300-c
+#! note: servidor de consolas (Linux) y luego Junos
+[root@opengear ~]# pmshell
+Connected to port 4: ex2300-c
+
+ex2300-c (ttyu0)
+
+login: ops
+Password:
+
+--- JUNOS 21.4R3-S5.4 Kernel 32-bit  JNPR-12.1-20230721.0_builder_stable_12_
+ops@ex2300-c> 

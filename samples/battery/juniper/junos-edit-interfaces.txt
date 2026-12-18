@@ -1,0 +1,7 @@
+#! vendor: juniper
+#! mode: config
+#! host: SRX-345
+admin@SRX-345# edit interfaces ge-0/0/1
+                                    
+[edit interfaces ge-0/0/1]
+admin@SRX-345# 

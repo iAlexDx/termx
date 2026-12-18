@@ -1,0 +1,6 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: N7K-CORE-A
+N7K-CORE-A# show interface brief | include up
+Eth1/1        1      eth  trunk  up      none                        10G(D) 100
+N7K-CORE-A# 

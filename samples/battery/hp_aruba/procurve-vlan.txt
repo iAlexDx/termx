@@ -1,0 +1,9 @@
+#! vendor: hp_aruba
+#! mode: config
+#! host: HP-2920-24G
+#! note: ArubaOS-Switch (ProCurve): contexto (vlan-10)
+HP-2920-24G# configure
+HP-2920-24G(config)# show foo
+Invalid input: foo
+HP-2920-24G(config)# vlan 10
+HP-2920-24G(vlan-10)# 

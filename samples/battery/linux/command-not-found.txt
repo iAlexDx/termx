@@ -1,0 +1,6 @@
+#! vendor: linux
+#! mode: user
+#! host: jump01
+ops@jump01:~$ show ip int br
+show: command not found
+ops@jump01:~$ 

@@ -1,0 +1,7 @@
+#! vendor: hp_aruba
+#! mode: config
+#! host: 8325-LEAF
+#! note: sin pistas de fabricante: Cisco-like por defecto sería Cisco (caso ambiguo)
+8325-LEAF# configure terminal
+8325-LEAF(config)# interface 1/1/1
+8325-LEAF(config-if)# 

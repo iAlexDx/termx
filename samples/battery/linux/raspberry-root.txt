@@ -1,0 +1,4 @@
+#! vendor: linux
+#! mode: privileged
+#! host: pi
+root@pi:/home/pi# 

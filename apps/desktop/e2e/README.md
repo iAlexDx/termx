@@ -49,3 +49,19 @@ acepta las dos llaves, comprueba el túnel y un SOCKS5 abierto desde el panel, u
 (carpeta nueva, subida por el mismo camino que soltar archivos, mover arrastrando, descarga),
 crea un snippet solo para Huawei, abre Telnet con login automático contra MikroTik (el snippet
 no aparece) y cambia a inglés.
+
+`phase3.mjs` recorre la Fase 3 con tres simuladores (Cisco, Huawei y Juniper):
+
+```bash
+target/debug/termx-fake-device --persona cisco --port 2240 &
+target/debug/termx-fake-device --persona huawei --port 2241 &
+target/debug/termx-fake-device --persona juniper --port 2242 &
+node apps/desktop/e2e/phase3.mjs
+```
+
+Abre las tres sesiones, lee del buffer de xterm.js el color de IPv4, estados, interfaces y
+errores (`window.__termxColors`, solo en desarrollo o con `VITE_TERMX_E2E=1`), comprueba que
+dentro de `pager` (pantalla alternativa) no se pinta nada y que la pestaña Huawei se marca en
+rojo en `system-view`; usa Multi-Exec con sintaxis de Huawei hacia los tres (avisos y
+confirmación), un `show` sin confirmación y el teclado espejo; fija a mano el fabricante de
+una pestaña, crea una regla de resaltado propia que se aplica en caliente y termina en inglés.

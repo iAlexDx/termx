@@ -4698,6 +4698,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "termx-risk",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4716,11 +4717,14 @@ name = "termx-desktop"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "termx-fingerprint",
+ "termx-highlight",
  "termx-profiles",
  "termx-serial",
  "termx-session",
@@ -4740,6 +4744,18 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "termx-highlight"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "regex",
+ "serde",
+ "serde_json",
+ "termx-fingerprint",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4775,6 +4791,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "termx-risk"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+]
+
+[[package]]
 name = "termx-serial"
 version = "0.1.0"
 dependencies = [
@@ -4800,6 +4824,8 @@ dependencies = [
  "serde_json",
  "termx-core",
  "termx-fingerprint",
+ "termx-highlight",
+ "termx-risk",
  "termx-serial",
  "termx-ssh",
  "termx-telnet",

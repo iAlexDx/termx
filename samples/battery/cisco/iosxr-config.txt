@@ -1,0 +1,7 @@
+#! vendor: cisco
+#! mode: config
+#! host: P2-XR
+RP/0/RP0/CPU0:P2-XR#configure
+Thu Dec 18 10:16:01.002 UTC
+RP/0/RP0/CPU0:P2-XR(config)#interface HundredGigE0/0/0/1
+RP/0/RP0/CPU0:P2-XR(config-if)#

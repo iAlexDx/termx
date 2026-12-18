@@ -1,0 +1,9 @@
+#! vendor: linux
+#! mode: user
+#! host: web01
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-49-generic x86_64)
+
+ * Documentation:  https://help.ubuntu.com
+Last login: Thu Dec 18 09:40:01 2026 from 10.0.0.50
+\e[01;32malex@web01\e[00m:\e[01;34m~\e[00m$ 

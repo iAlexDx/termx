@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { profileResolve, profilesList, type ProfileNode } from "../ipc/profiles";
 import { asCmdError } from "../ipc/error";
 import type { Target } from "../ipc/session";
@@ -18,8 +18,12 @@ import { appliesTo, payload, snippetsList, type Snippet } from "../ipc/snippets"
 import { matchShortcut, shortcutHint, type Shortcut } from "./shortcuts";
 import { LANGUAGES, useI18n, type Lang, type Translate } from "../i18n";
 import { errorText } from "../i18n/errors";
-import { VENDOR_NAMES } from "./vendors";
-import { writeSession, type Fingerprint, type OpenedSession } from "../ipc/session";
+import { VENDOR_IDS, VENDOR_NAMES } from "./vendors";
+import { orderedWriter, sessionSetVendor, writeSession, type OpenedSession } from "../ipc/session";
+import { multiExecSend } from "../ipc/multiexec";
+import { MODE_ACCENT, VendorBadge, VendorMenu, fingerprintText, modeOf } from "../features/fingerprint/VendorBadge";
+import { HighlightPanel } from "../features/highlight/HighlightPanel";
+import { MultiExecBar, type MultiExecSession } from "../features/multiexec/MultiExecBar";
 
 
 /** Barra de estado: banner, huella de la llave del host, bastiones, túneles y log. */
@@ -31,16 +35,6 @@ function openedText(tr: Translate, o: OpenedSession, tunnels = o.tunnels.length)
   return head + jumps + tun + log;
 }
 
-/** `Cisco · modo config · R1 · 95%` en el idioma activo. */
-function fingerprintText(tr: Translate, fp: Fingerprint): string {
-  const mode = (["user", "privileged", "config"] as const).find((m) => m === fp.mode) ?? "unknown";
-  return tr("terminal.status", {
-    vendor: VENDOR_NAMES[fp.vendor] ?? "?",
-    mode: tr(`modes.${mode}`),
-    host: fp.hostname ? ` · ${fp.hostname}` : "",
-    conf: Math.round(fp.confidence * 100),
-  });
-}
 
 interface Pane extends PaneState {
   key: number;
@@ -52,6 +46,8 @@ interface Pane extends PaneState {
   epoch: number;
   /** Túneles abiertos ahora (cambia desde el panel de túneles). */
   tunnelCount?: number;
+  /** Fabricante fijado a mano desde la pestaña (`null`/ausente = automático). */
+  forcedVendor?: string | null;
 }
 
 interface Tab {
@@ -79,6 +75,15 @@ export function App() {
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   /** `undefined` = editor cerrado; `null` = snippet nuevo. */
   const [editingSnippet, setEditingSnippet] = useState<Snippet | null | undefined>(undefined);
+  const [highlightOpen, setHighlightOpen] = useState(false);
+  const [multiOpen, setMultiOpen] = useState(false);
+  /** Destinos de Multi-Exec por clave de panel. */
+  const [multiTargets, setMultiTargets] = useState<number[]>([]);
+  const [mirror, setMirror] = useState(false);
+  const [vendorMenu, setVendorMenu] = useState<{ x: number; y: number; tabKey: number; paneKey: number } | null>(null);
+
+  // Un aviso ya mostrado quedaría en el idioma anterior.
+  useEffect(() => setNotice(null), [lang]);
 
   const refreshNodes = useCallback(() => { profilesList().then(setNodes).catch(() => {}); }, []);
   const refreshVault = useCallback(() => { vaultStatus().then((s) => setUnlocked(s.unlocked)).catch(() => {}); }, []);
@@ -118,8 +123,32 @@ export function App() {
     if (!live) { setNotice(tr("snippets.noSession")); return; }
     void writeSession(live.id, payload(s));
   };
-  const paneStatus = (p: Pane | null) =>
-    p?.closed ?? (p?.opened ? openedText(tr, p.opened, p.tunnelCount ?? p.opened.tunnels.length) : tr("app.noActiveSession"));
+  const paneStatus = (p: Pane | null) => {
+    if (p?.closed) return p.closed;
+    if (!p?.opened) return tr("app.noActiveSession");
+    const conn = openedText(tr, p.opened, p.tunnelCount ?? p.opened.tunnels.length);
+    return p.fingerprint ? `${fingerprintText(tr, p.fingerprint, !!p.forcedVendor)} · ${conn}` : conn;
+  };
+
+  // Sesiones conectadas de todas las pestañas (Multi-Exec).
+  const liveSessions: MultiExecSession[] = tabs.flatMap((t) => t.panes)
+    .filter((p) => p.opened && !p.closed && !p.connecting)
+    .map((p) => ({
+      key: p.key, sessionId: p.opened!.id, name: p.fingerprint?.hostname ?? p.name,
+      fingerprint: p.fingerprint, forced: !!p.forcedVendor,
+    }));
+  const mirrorIds = mirror && multiOpen
+    ? liveSessions.filter((s) => multiTargets.includes(s.key)).map((s) => s.sessionId) : [];
+  const mirrorTo = useRef(mirrorIds);
+  mirrorTo.current = mirrorIds;
+  const mirrorWrite = useMemo(() => orderedWriter((data) => multiExecSend(mirrorTo.current, data)), []);
+
+  const setVendor = (tabKey: number, paneKey: number, vendor: string | null) => {
+    const pane = tabs.find((t) => t.key === tabKey)?.panes.find((p) => p.key === paneKey);
+    if (!pane?.opened || pane.closed) return;
+    updatePane(tabKey, paneKey, { forcedVendor: vendor });
+    sessionSetVendor(pane.opened.id, vendor).catch((e) => setNotice(errorText(tr, asCmdError(e))));
+  };
 
   const closePane = (tabKey: number, paneKey: number) => {
     setTabs((ts) => {
@@ -156,6 +185,7 @@ export function App() {
       case "closePane": if (activeTab && focusedPane) closePane(activeTab.key, focusedPane.key); break;
       case "splitRight": split("row"); break;
       case "splitDown": split("col"); break;
+      case "multiExec": setMultiOpen((o) => !o); break;
       case "reconnect":
         if (activeTab && focusedPane) updatePane(activeTab.key, focusedPane.key, { epoch: focusedPane.epoch + 1, closed: undefined });
         break;
@@ -193,6 +223,13 @@ export function App() {
     { id: "sftp", label: tr("actions.sftp"), run: () => setSftpOpen((o) => !o) },
     { id: "tunnels", label: tr("actions.tunnels"), run: () => setTunnelsOpen(true) },
     { id: "snippets", label: tr("actions.snippets"), run: () => setEditingSnippet(null) },
+    { id: "highlight", label: tr("actions.highlight"), run: () => setHighlightOpen(true) },
+    { id: "multiExec", label: tr("actions.multiExec"), hint: shortcutHint("multiExec"), run: () => setMultiOpen((o) => !o) },
+    ...(live && activeTab && focusedPane ? [null, ...VENDOR_IDS].map((v) => ({
+      id: `vendor-${v ?? "auto"}`,
+      label: tr("actions.vendorOf", { name: v ? VENDOR_NAMES[v] : tr("tab.auto") }),
+      run: () => setVendor(activeTab.key, focusedPane.key, v),
+    })) : []),
     ...(live ? snippets.filter((s) => appliesTo(s, vendor)).map((s) => (
       { id: `snippet-${s.id}`, label: tr("actions.snippet", { name: s.name }), run: () => sendSnippet(s) })) : []),
     ...(focusedPane ? [
@@ -207,7 +244,12 @@ export function App() {
 
   const tabTitle = (t: Tab) => {
     const p = t.panes.find((x) => x.key === t.focus) ?? t.panes[0];
-    return p.fingerprint ? `${p.name} · ${fingerprintText(tr, p.fingerprint)}` : p.name;
+    return p.fingerprint?.hostname && p.fingerprint.hostname !== p.name ? `${p.name} · ${p.fingerprint.hostname}` : p.name;
+  };
+  // Acento de la pestaña: el modo más delicado de sus paneles (config > privilegiado).
+  const tabAccent = (t: Tab) => {
+    const modes = t.panes.filter((p) => !p.closed).map((p) => modeOf(p.fingerprint));
+    return modes.includes("config") ? MODE_ACCENT.config : modes.includes("privileged") ? MODE_ACCENT.privileged : null;
   };
 
   return (
@@ -231,14 +273,24 @@ export function App() {
           <nav className="flex items-center gap-1 overflow-x-auto border-b border-neutral-800 bg-neutral-900 px-2 text-sm">
             {tabs.map((t) => {
               const p = t.panes.find((x) => x.key === t.focus) ?? t.panes[0];
+              const accent = tabAccent(t);
               return (
-                <div key={t.key}
-                  className={`flex shrink-0 items-center gap-2 rounded-t border-t-2 px-3 py-1.5 ${active === t.key ? "bg-neutral-950" : "text-neutral-400"}`}
-                  style={{ borderTopColor: p.color ?? "transparent" }}>
-                  <button onClick={() => setActive(t.key)} title={p.closed ?? (p.opened ? openedText(tr, p.opened, p.tunnelCount) : p.name)}
-                    className={`max-w-xs truncate ${p.closed ? "line-through opacity-70" : ""}`}>
-                    {p.connecting && <span className="mr-1 animate-pulse text-sky-400">●</span>}
-                    {tabTitle(t)}{t.panes.length > 1 ? ` (${t.panes.length})` : ""}
+                <div key={t.key} data-testid="tab"
+                  className={`flex shrink-0 items-center gap-2 rounded-t border-t-2 border-b-2 px-3 py-1 ${active === t.key ? "bg-neutral-950" : "text-neutral-400"}`}
+                  style={{ borderTopColor: p.color ?? "transparent", borderBottomColor: accent ?? "transparent",
+                    backgroundColor: accent && active !== t.key ? `${accent}14` : undefined }}
+                  onContextMenu={(e) => {
+                    if (!p.opened || p.closed) return;
+                    e.preventDefault();
+                    setVendorMenu({ x: e.clientX, y: e.clientY, tabKey: t.key, paneKey: p.key });
+                  }}>
+                  <button onClick={() => setActive(t.key)}
+                    title={[p.fingerprint && fingerprintText(tr, p.fingerprint, !!p.forcedVendor),
+                      p.closed ?? (p.opened ? openedText(tr, p.opened, p.tunnelCount) : p.name)].filter(Boolean).join("\n")}
+                    className={`flex max-w-sm items-center gap-1.5 truncate ${p.closed ? "line-through opacity-70" : ""}`}>
+                    {p.connecting && <span className="animate-pulse text-sky-400">●</span>}
+                    {!p.closed && <VendorBadge fp={p.fingerprint} forced={!!p.forcedVendor} />}
+                    <span className="truncate">{tabTitle(t)}{t.panes.length > 1 ? ` (${t.panes.length})` : ""}</span>
                   </button>
                   <button onClick={() => closeTab(t.key)} aria-label={tr("app.closeTab")}
                     className="text-neutral-500 hover:text-neutral-200">×</button>
@@ -258,8 +310,13 @@ export function App() {
                   <TerminalPane key={`${p.key}:${p.epoch}`} target={p.target} autoReconnect={p.autoReconnect}
                     active={active === t.key} focused={t.focus === p.key}
                     onFocus={() => setTabs((ts) => ts.map((x) => (x.key === t.key ? { ...x, focus: p.key } : x)))}
-                    onState={(patch) => updatePane(t.key, p.key, patch)}
-                    onShortcut={(e) => matchShortcut(e, true) !== null} />
+                    onState={(patch) => {
+                      updatePane(t.key, p.key, patch);
+                      // Tras reconectar, la sesión nueva recupera el fabricante fijado a mano.
+                      if (patch.opened && p.forcedVendor) void sessionSetVendor(patch.opened.id, p.forcedVendor);
+                    }}
+                    onShortcut={(e) => matchShortcut(e, true) !== null}
+                    mirror={mirrorIds.length > 0 && multiTargets.includes(p.key) ? mirrorWrite : undefined} />
                 ))}
               </div>
             ))}
@@ -267,12 +324,21 @@ export function App() {
           {sftpOpen && <SftpPanel sessionId={sshId} notSsh={liveNotSsh} onClose={() => setSftpOpen(false)} />}
           </div>
 
+          {multiOpen && (
+            <MultiExecBar sessions={liveSessions} targets={multiTargets.filter((k) => liveSessions.some((s) => s.key === k))}
+              onTargets={setMultiTargets} mirror={mirror} onMirror={setMirror} onNotice={setNotice}
+              onClose={() => { setMultiOpen(false); setMirror(false); }} />
+          )}
           <SnippetBar snippets={snippets} vendor={vendor} canSend={!!live} onSend={sendSnippet} onEdit={setEditingSnippet} />
 
           <footer className="flex items-center justify-between gap-4 border-t border-neutral-800 bg-neutral-900 px-3 py-1 text-xs text-neutral-500">
             <span className="truncate" data-testid="status">{notice ?? paneStatus(focusedPane)}</span>
             <span className="flex shrink-0 items-center gap-3">
               {notice && <button onClick={() => setNotice(null)} className="hover:text-neutral-200">×</button>}
+              <button onClick={() => setMultiOpen((o) => !o)} title={`${tr("actions.multiExec")} (${shortcutHint("multiExec")})`}
+                aria-pressed={multiOpen} className={multiOpen ? "text-sky-400" : "hover:text-neutral-200"}>{tr("multiexec.title")}</button>
+              <button onClick={() => setHighlightOpen(true)} title={tr("actions.highlight")}
+                className="hover:text-neutral-200">{tr("highlight.short")}</button>
               <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
                 className="hover:text-neutral-200">{tr("tunnels.title")}</button>
               <button onClick={() => setSftpOpen((o) => !o)} title={tr("actions.sftp")} aria-pressed={sftpOpen}
@@ -301,6 +367,14 @@ export function App() {
         <SnippetEditor snippet={editingSnippet} onClose={() => setEditingSnippet(undefined)}
           onSaved={(all) => { setSnippets(all); setEditingSnippet(undefined); }} />
       )}
+      {highlightOpen && <HighlightPanel onClose={() => setHighlightOpen(false)} />}
+      {vendorMenu && (() => {
+        const pane = tabs.find((t) => t.key === vendorMenu.tabKey)?.panes.find((p) => p.key === vendorMenu.paneKey);
+        return pane ? (
+          <VendorMenu x={vendorMenu.x} y={vendorMenu.y} current={pane.forcedVendor ?? null}
+            onPick={(v) => setVendor(vendorMenu.tabKey, vendorMenu.paneKey, v)} onClose={() => setVendorMenu(null)} />
+        ) : null;
+      })()}
       <HostKeyDialog />
     </DialogsProvider>
   );

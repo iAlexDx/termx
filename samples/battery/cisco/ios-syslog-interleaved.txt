@@ -1,0 +1,8 @@
+#! vendor: cisco
+#! mode: config
+#! host: ACC-SW07
+ACC-SW07(config-if)#shutdown
+ACC-SW07(config-if)#
+*Mar  1 00:12:41.123: %LINK-5-CHANGED: Interface GigabitEthernet1/0/3, changed state to administratively down
+*Mar  1 00:12:42.130: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet1/0/3, changed state to down
+ACC-SW07(config-if)#

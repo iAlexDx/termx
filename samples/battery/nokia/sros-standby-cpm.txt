@@ -1,0 +1,5 @@
+#! vendor: nokia
+#! mode: privileged
+#! host: PE-7750-2
+#! note: CPM B activo
+B:PE-7750-2# 

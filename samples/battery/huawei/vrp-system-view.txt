@@ -1,0 +1,7 @@
+#! vendor: huawei
+#! mode: config
+#! host: CE6881-LEAF2
+#! banner: SSH-2.0-HUAWEI-1.5
+<CE6881-LEAF2>system-view
+Enter system view, return user view with return command.
+[CE6881-LEAF2]

@@ -1,0 +1,6 @@
+#! vendor: fortinet
+#! mode: config
+#! host: FGT100F
+FGT100F # config system interface
+FGT100F (interface) # edit port1
+FGT100F (port1) # 

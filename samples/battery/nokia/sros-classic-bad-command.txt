@@ -1,0 +1,6 @@
+#! vendor: nokia
+#! mode: privileged
+#! host: PE-9
+A:PE-9# show ip int br
+Error: Bad command.
+A:PE-9# 
