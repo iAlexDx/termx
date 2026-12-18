@@ -43,8 +43,8 @@ export function VaultUnlock({ reason, onDone }: { reason?: string; onDone: (ok: 
   return (
     <Modal title={creating ? t("vault.createTitle") : t("vault.unlockTitle")} onClose={() => onDone(false)}>
       <form onSubmit={submit} className="space-y-3">
-        {reason && <p className="text-sm text-neutral-300">{reason}</p>}
-        <p className="text-xs text-neutral-500">
+        {reason && <p className="text-sm text-ink-300">{reason}</p>}
+        <p className="text-xs text-ink-500">
           {creating
             ? t("vault.createHelp")
             : t("vault.location", { path: status.path })}

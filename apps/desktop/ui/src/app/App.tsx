@@ -26,6 +26,11 @@ import { MODE_ACCENT, VendorBadge, VendorMenu, fingerprintText, modeOf } from ".
 import { HighlightPanel } from "../features/highlight/HighlightPanel";
 import { MultiExecBar, type MultiExecSession } from "../features/multiexec/MultiExecBar";
 import type { AiStatus } from "../ipc/ai";
+import { ArrowLeftRight, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
+import { Logo } from "../components/Logo";
+import { ThemeMenu } from "../features/theme/ThemeMenu";
+import { useTheme } from "../features/theme/ThemeProvider";
+import { THEME_IDS } from "../features/theme/themes";
 
 // IA local opcional: chunks diferidos. Con la IA apagada no se descargan ni se ejecutan.
 const AiSettingsPanel = lazy(() => import("../features/ai/AiSettingsPanel"));
@@ -64,10 +69,16 @@ interface Tab {
 }
 
 const MAX_PANES = 4;
+
+/** Botón de la barra de estado; `on` = panel abierto. */
+const statusBtn = (on: boolean) =>
+  `flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors ${on ? "bg-brand-500/15 text-brand-300" : "hover:bg-ink-800 hover:text-ink-100"}`;
 let nextKey = 1;
 
 export function App() {
   const { t: tr, lang, setLang } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const [themeMenu, setThemeMenu] = useState(false);
   const [nodes, setNodes] = useState<ProfileNode[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<number | null>(null);
@@ -274,6 +285,8 @@ export function App() {
       { id: "reconnect", label: tr("actions.reconnect"), hint: shortcutHint("reconnect"), run: () => run("reconnect") },
       { id: "closePane", label: tr("actions.closePane"), hint: shortcutHint("closePane"), run: () => run("closePane") },
     ] : []),
+    ...THEME_IDS.filter((id) => id !== theme).map((id) => (
+      { id: `theme-${id}`, label: tr("actions.theme", { name: tr(`theme.${id}`) }), run: () => setTheme(id) })),
     ...(Object.keys(LANGUAGES) as Lang[]).filter((l) => l !== lang).map((l) => (
       { id: `lang-${l}`, label: tr("actions.language", { name: LANGUAGES[l] }), run: () => setLang(l) })),
   ];
@@ -291,28 +304,39 @@ export function App() {
   return (
     <DialogsProvider onVaultChanged={refreshVault}>
       <div className="flex h-full">
-        <aside className="flex w-64 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/60">
-          <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2">
-            <span className="font-semibold tracking-tight">TermX</span>
-            <button onClick={() => setPalette(true)} className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:text-neutral-200"
-              title={tr("app.searchHint")}>{shortcutHint("palette")}</button>
+        <aside className="flex w-64 shrink-0 flex-col border-r border-ink-800/80 bg-ink-900">
+          <div className="flex items-center gap-2.5 px-4 pb-3 pt-4">
+            <Logo size={26} />
+            <span className="text-[15px] font-semibold tracking-tight text-ink-50">TermX</span>
+          </div>
+          <div className="px-3 pb-2">
+            <button onClick={() => setPalette(true)} title={tr("app.searchHint")}
+              className="flex w-full items-center gap-2 rounded-md border border-ink-700/70 bg-ink-950/50 px-2.5 py-1.5 text-left text-xs text-ink-500 transition-colors hover:border-ink-600 hover:text-ink-300">
+              <Search size={14} aria-hidden />
+              <span className="flex-1 truncate">{tr("app.search")}</span>
+              <kbd className="rounded border border-ink-700 bg-ink-800/80 px-1.5 py-px font-sans text-[10px] text-ink-400">{shortcutHint("palette")}</kbd>
+            </button>
           </div>
           <SessionTree nodes={nodes} onConnect={connectProfile} onEdit={setEditing} onChanged={refreshNodes} />
-          <button onClick={() => setVaultOpen(true)}
-            className="flex items-center gap-2 border-t border-neutral-800 px-3 py-2 text-left text-sm text-neutral-400 hover:text-neutral-200">
-            <span className={unlocked ? "text-emerald-400" : "text-neutral-500"}>{unlocked ? "🔓" : "🔒"}</span>
-            {unlocked ? tr("app.vaultOpen") : tr("app.vaultLocked")}
-          </button>
+          <div className="border-t border-ink-800/80 p-2">
+            <button onClick={() => setVaultOpen(true)}
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-ink-300 transition-colors hover:bg-ink-800 hover:text-ink-100">
+              <span className={`grid h-7 w-7 place-items-center rounded-md ${unlocked ? "bg-emerald-500/15 text-emerald-400" : "bg-ink-800 text-ink-400"}`}>
+                {unlocked ? <LockOpen size={15} aria-hidden /> : <Lock size={15} aria-hidden />}
+              </span>
+              {unlocked ? tr("app.vaultOpen") : tr("app.vaultLocked")}
+            </button>
+          </div>
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <nav className="flex items-center gap-1 overflow-x-auto border-b border-neutral-800 bg-neutral-900 px-2 text-sm">
+          <nav className="flex h-11 shrink-0 items-end gap-1 overflow-x-auto border-b border-ink-800/80 bg-ink-900 px-2 text-sm">
             {tabs.map((t) => {
               const p = t.panes.find((x) => x.key === t.focus) ?? t.panes[0];
               const accent = tabAccent(t);
               return (
                 <div key={t.key} data-testid="tab"
-                  className={`flex shrink-0 items-center gap-2 rounded-t border-t-2 border-b-2 px-3 py-1 ${active === t.key ? "bg-neutral-950" : "text-neutral-400"}`}
+                  className={`group relative -mb-px flex h-9 shrink-0 items-center gap-2 rounded-t-lg border-t-2 border-b-2 px-3 transition-colors ${active === t.key ? "bg-ink-950 text-ink-50" : "text-ink-400 hover:bg-ink-800/60 hover:text-ink-200"}`}
                   style={{ borderTopColor: p.color ?? "transparent", borderBottomColor: accent ?? "transparent",
                     backgroundColor: accent && active !== t.key ? `${accent}14` : undefined }}
                   onContextMenu={(e) => {
@@ -324,24 +348,28 @@ export function App() {
                     title={[p.fingerprint && fingerprintText(tr, p.fingerprint, !!p.forcedVendor),
                       p.closed ?? (p.opened ? openedText(tr, p.opened, p.tunnelCount) : p.name)].filter(Boolean).join("\n")}
                     className={`flex max-w-sm items-center gap-1.5 truncate ${p.closed ? "line-through opacity-70" : ""}`}>
-                    {p.connecting && <span className="animate-pulse text-sky-400">●</span>}
+                    {p.connecting && <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-brand-400" />}
                     {!p.closed && <VendorBadge fp={p.fingerprint} forced={!!p.forcedVendor} />}
                     <span className="truncate">{tabTitle(t)}{t.panes.length > 1 ? ` (${t.panes.length})` : ""}</span>
                   </button>
                   <button onClick={() => closeTab(t.key)} aria-label={tr("app.closeTab")}
-                    className="text-neutral-500 hover:text-neutral-200">×</button>
+                    className={`grid h-5 w-5 place-items-center rounded text-ink-500 transition hover:bg-ink-700 hover:text-ink-100 ${active === t.key ? "" : "opacity-0 group-hover:opacity-100"}`}>
+                    <X size={13} aria-hidden />
+                  </button>
                 </div>
               );
             })}
             <button onClick={() => setActive(null)} aria-label={tr("app.newSession")} title={tr("app.quickConnectTitle", { key: shortcutHint("newTab") })}
-              className={`px-3 py-1.5 ${active === null ? "text-sky-400" : "text-neutral-400"}`}>+</button>
+              className={`mb-1 grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors ${active === null ? "bg-brand-500/15 text-brand-300" : "text-ink-400 hover:bg-ink-800 hover:text-ink-100"}`}>
+              <Plus size={16} aria-hidden />
+            </button>
           </nav>
 
           <div className="flex min-h-0 flex-1">
           <main className="relative min-h-0 min-w-0 flex-1">
             {active === null && <ConnectForm nodes={nodes} onConnect={(target, title) => openTab(newPane(target, title))} />}
             {tabs.map((t) => (
-              <div key={t.key} className={`h-full w-full gap-px bg-neutral-800 ${active === t.key ? "flex" : "hidden"} ${t.dir === "row" ? "flex-row" : "flex-col"}`}>
+              <div key={t.key} className={`h-full w-full gap-px bg-ink-800/80 ${active === t.key ? "flex" : "hidden"} ${t.dir === "row" ? "flex-row" : "flex-col"}`}>
                 {t.panes.map((p) => (
                   <TerminalPane key={`${p.key}:${p.epoch}`} target={p.target} autoReconnect={p.autoReconnect}
                     active={active === t.key} focused={t.focus === p.key}
@@ -375,31 +403,39 @@ export function App() {
           )}
           <SnippetBar snippets={snippets} vendor={vendor} canSend={!!live} onSend={sendSnippet} onEdit={setEditingSnippet} />
 
-          <footer className="flex items-center justify-between gap-4 border-t border-neutral-800 bg-neutral-900 px-3 py-1 text-xs text-neutral-500">
-            <span className="truncate" data-testid="status">{notice ?? paneStatus(focusedPane)}</span>
-            <span className="flex shrink-0 items-center gap-3">
-              {notice && <button onClick={() => setNotice(null)} className="hover:text-neutral-200">×</button>}
+          <footer className="flex h-8 shrink-0 items-center justify-between gap-4 border-t border-ink-800/80 bg-ink-900 px-3 text-xs text-ink-400">
+            <span className="truncate text-ink-500" data-testid="status">{notice ?? paneStatus(focusedPane)}</span>
+            <span className="flex shrink-0 items-center gap-0.5">
+              {notice && <button onClick={() => setNotice(null)} className={statusBtn(false)}><X size={13} aria-hidden /></button>}
               <button onClick={() => setMultiOpen((o) => !o)} title={`${tr("actions.multiExec")} (${shortcutHint("multiExec")})`}
-                aria-pressed={multiOpen} className={multiOpen ? "text-sky-400" : "hover:text-neutral-200"}>{tr("multiexec.title")}</button>
+                aria-pressed={multiOpen} className={statusBtn(multiOpen)}><Layers size={13} aria-hidden />{tr("multiexec.title")}</button>
               {ai?.available && (
                 <button onClick={toggleCopilot} data-testid="ai-toggle" aria-pressed={copilotOpen}
                   title={ai.enabled ? `${tr("actions.copilot")} (${shortcutHint("copilot")})` : tr("actions.aiSettings")}
-                  className={`flex items-center gap-1 ${copilotOpen ? "text-sky-400" : "hover:text-neutral-200"}`}>
-                  <span className={ai.enabled ? "text-emerald-400" : ai.starting ? "animate-pulse text-sky-400" : "text-neutral-600"}>●</span>
+                  className={statusBtn(copilotOpen)}>
+                  <Sparkles size={13} aria-hidden />
+                  <span className={`h-1.5 w-1.5 rounded-full ${ai.enabled ? "bg-emerald-400" : ai.starting ? "animate-pulse bg-brand-400" : "bg-ink-600"}`} />
                   {tr("ai.short")}
                 </button>
               )}
               <button onClick={() => setHighlightOpen(true)} title={tr("actions.highlight")}
-                className="hover:text-neutral-200">{tr("highlight.short")}</button>
+                className={statusBtn(false)}><Highlighter size={13} aria-hidden />{tr("highlight.short")}</button>
               <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
-                className="hover:text-neutral-200">{tr("tunnels.title")}</button>
+                className={statusBtn(false)}><ArrowLeftRight size={13} aria-hidden />{tr("tunnels.title")}</button>
               <button onClick={() => setSftpOpen((o) => !o)} title={tr("actions.sftp")} aria-pressed={sftpOpen}
-                className={sftpOpen ? "text-sky-400" : "hover:text-neutral-200"}>{tr("sftp.title")}</button>
-              <select aria-label={tr("app.language")} title={tr("app.language")} value={lang}
-                onChange={(e) => setLang(e.target.value as Lang)}
-                className="rounded border border-neutral-800 py-0.5 pl-1 text-xs">
-                {(Object.keys(LANGUAGES) as Lang[]).map((l) => <option key={l} value={l}>{LANGUAGES[l]}</option>)}
-              </select>
+                className={statusBtn(sftpOpen)}><FolderOpen size={13} aria-hidden />{tr("sftp.title")}</button>
+              <button onClick={() => setThemeMenu((o) => !o)} title={tr("theme.title")} aria-pressed={themeMenu}
+                data-testid="theme-toggle" className={statusBtn(themeMenu)}>
+                <Palette size={13} aria-hidden />{tr(`theme.${theme}`)}
+              </button>
+              <span className="ml-1.5 flex items-center gap-1 border-l border-ink-800 pl-2.5 text-ink-500">
+                <Languages size={13} aria-hidden />
+                <select aria-label={tr("app.language")} title={tr("app.language")} value={lang}
+                  onChange={(e) => setLang(e.target.value as Lang)}
+                  className="rounded-md border border-transparent bg-transparent py-0.5 pl-1 text-xs text-ink-300 hover:border-ink-700">
+                  {(Object.keys(LANGUAGES) as Lang[]).map((l) => <option key={l} value={l}>{LANGUAGES[l]}</option>)}
+                </select>
+              </span>
             </span>
           </footer>
         </div>
@@ -432,6 +468,7 @@ export function App() {
             onPick={(v) => setVendor(vendorMenu.tabKey, vendorMenu.paneKey, v)} onClose={() => setVendorMenu(null)} />
         ) : null;
       })()}
+      {themeMenu && <ThemeMenu onClose={() => setThemeMenu(false)} />}
       <HostKeyDialog />
     </DialogsProvider>
   );

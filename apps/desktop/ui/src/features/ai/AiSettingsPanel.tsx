@@ -68,7 +68,7 @@ export default function AiSettingsPanel({ status, onStatus, onClose }: Props) {
   if (!status.available) {
     return (
       <Modal title={t("ai.settingsTitle")} onClose={onClose}>
-        <p className="text-sm text-neutral-400">{t("ai.notBuilt")}</p>
+        <p className="text-sm text-ink-400">{t("ai.notBuilt")}</p>
       </Modal>
     );
   }
@@ -76,19 +76,19 @@ export default function AiSettingsPanel({ status, onStatus, onClose }: Props) {
   return (
     <Modal title={t("ai.settingsTitle")} onClose={onClose} wide>
       <div className="space-y-4 text-sm" data-testid="ai-settings">
-        <div className={`flex items-center justify-between rounded border px-3 py-2 ${status.enabled ? "border-emerald-700 bg-emerald-950/30" : "border-neutral-700"}`}>
+        <div className={`flex items-center justify-between rounded-md border px-3 py-2 ${status.enabled ? "border-emerald-700 bg-emerald-950/30" : "border-ink-700"}`}>
           <div>
             <div className="font-medium" data-testid="ai-state">
               {status.enabled ? t("ai.stateOn", { model: status.model ?? "?" }) : t("ai.stateOff")}
             </div>
-            <div className="text-xs text-neutral-400">{status.enabled ? t("ai.onHint") : t("ai.offHint")}</div>
+            <div className="text-xs text-ink-400">{status.enabled ? t("ai.onHint") : t("ai.offHint")}</div>
           </div>
           {status.enabled
             ? <button className={btnDanger} disabled={busy !== null} onClick={disable} data-testid="ai-disable">{busy === "disable" ? "…" : t("ai.disable")}</button>
             : <button className={btnPrimary} disabled={busy !== null} onClick={enable} data-testid="ai-enable">{busy === "enable" ? t("ai.enabling") : t("ai.enable")}</button>}
         </div>
 
-        <ul className="list-disc space-y-0.5 pl-5 text-xs text-neutral-400">
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-400">
           <li>{t("ai.privacyLocal")}</li>
           <li>{t("ai.privacyInsert")}</li>
           <li>{t("ai.privacySanitize")}</li>
@@ -99,7 +99,7 @@ export default function AiSettingsPanel({ status, onStatus, onClose }: Props) {
           <button className={btn} disabled={busy !== null} onClick={detect} data-testid="ai-detect">
             {busy === "detect" ? t("ai.detecting") : t("ai.detect")}
           </button>
-          <span className="text-xs text-neutral-500">{t("ai.detectHint")}</span>
+          <span className="text-xs text-ink-500">{t("ai.detectHint")}</span>
         </div>
         {detected && (
           detected.length === 0
@@ -108,9 +108,9 @@ export default function AiSettingsPanel({ status, onStatus, onClose }: Props) {
                 {detected.map((d) => (
                   <li key={d.kind}>
                     <button onClick={() => set({ provider: d.kind, baseUrl: d.base_url.replace(/\/$/, ""), model: null })}
-                      className={`flex w-full items-center justify-between rounded border px-2 py-1 text-left hover:border-sky-600 ${form.provider === d.kind ? "border-sky-600" : "border-neutral-700"}`}>
-                      <span>✓ {t(`ai.providers.${d.kind}`)} <span className="text-neutral-500">{d.base_url}</span></span>
-                      <span className="text-xs text-neutral-400">{t("ai.modelCount", { n: d.models.length })}</span>
+                      className={`flex w-full items-center justify-between rounded-md border px-2 py-1 text-left hover:border-brand-600 ${form.provider === d.kind ? "border-brand-600" : "border-ink-700"}`}>
+                      <span>✓ {t(`ai.providers.${d.kind}`)} <span className="text-ink-500">{d.base_url}</span></span>
+                      <span className="text-xs text-ink-400">{t("ai.modelCount", { n: d.models.length })}</span>
                     </button>
                   </li>
                 ))}

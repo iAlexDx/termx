@@ -35,13 +35,13 @@ export function VendorBadge({ fp, forced }: { fp?: Fingerprint; forced?: boolean
   if (!badge) return null;
   return (
     <span className="flex shrink-0 items-center gap-1" data-testid="vendor-badge" data-vendor={fp?.vendor} data-mode={mode}>
-      <span className="rounded px-1 text-[10px] font-bold leading-4 text-white"
+      <span className="rounded-md px-1 text-[10px] font-bold leading-4 text-white"
         style={{ backgroundColor: badge.color }} title={fingerprintText(t, fp!, forced)}>
         {badge.short}{forced ? "*" : ""}
       </span>
       {mode !== "unknown" && (
-        <span className={`rounded px-1 text-[10px] leading-4 ${mode === "config" ? "bg-red-600 font-bold text-white"
-          : mode === "privileged" ? "bg-amber-500/20 text-amber-300" : "bg-neutral-800 text-neutral-400"}`}>
+        <span className={`rounded-md px-1 text-[10px] leading-4 ${mode === "config" ? "bg-red-600 font-bold text-white"
+          : mode === "privileged" ? "bg-amber-500/20 text-amber-300" : "bg-ink-800 text-ink-400"}`}>
           {t(`tab.modeShort.${mode}`)}
         </span>
       )}
@@ -71,17 +71,17 @@ export function VendorMenu({ x, y, current, onPick, onClose }: MenuProps) {
   const item = (id: string | null, label: string) => (
     <button key={id ?? "auto"} role="menuitemradio" aria-checked={current === id}
       onClick={() => { onPick(id); onClose(); }}
-      className="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-neutral-800">
-      <span className="w-3 text-sky-400">{current === id ? "•" : ""}</span>
+      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1 text-left hover:bg-ink-700/70">
+      <span className="w-3 text-brand-400">{current === id ? "•" : ""}</span>
       {id && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: VENDOR_BADGES[id]?.color }} />}
       {label}
     </button>
   );
   return (
     <div ref={ref} role="menu" aria-label={t("tab.vendorMenu")}
-      className="fixed z-50 min-w-48 rounded border border-neutral-700 bg-neutral-900 py-1 text-sm shadow-xl"
+      className="fixed z-50 min-w-48 rounded-lg border border-ink-700/80 bg-ink-800/95 p-1 text-sm shadow-xl shadow-black/50 backdrop-blur"
       style={{ left: x, top: y }}>
-      <div className="px-3 py-1 text-xs text-neutral-500">{t("tab.vendorMenu")}</div>
+      <div className="px-3 py-1 text-xs text-ink-500">{t("tab.vendorMenu")}</div>
       {item(null, t("tab.auto"))}
       {VENDOR_IDS.map((v) => item(v, VENDOR_NAMES[v]))}
     </div>

@@ -20,7 +20,7 @@ function useRuleName() {
 
 function Swatch({ rule }: { rule: Pick<Rule, "color" | "bold"> }) {
   return (
-    <span className="inline-block rounded bg-neutral-950 px-1.5 font-mono text-xs"
+    <span className="inline-block rounded-md bg-ink-950 px-1.5 font-mono text-xs"
       style={{ color: COLOR_CSS[rule.color], fontWeight: rule.bold ? 700 : 400 }}>Aa</span>
   );
 }
@@ -55,13 +55,13 @@ export function HighlightPanel({ onClose }: { onClose: () => void }) {
       <input type="checkbox" checked={r.enabled} disabled={!state?.enabled}
         aria-label={ruleName(r)} onChange={(e) => void run(highlightToggleRule(r.id, e.target.checked))} />
       <Swatch rule={r} />
-      <span className={`flex-1 truncate ${r.enabled ? "" : "text-neutral-500"}`} title={r.pattern}>{ruleName(r)}</span>
+      <span className={`flex-1 truncate ${r.enabled ? "" : "text-ink-500"}`} title={r.pattern}>{ruleName(r)}</span>
       {r.vendors.length > 0 && (
-        <span className="truncate text-xs text-neutral-500">{r.vendors.map((v) => VENDOR_NAMES[v] ?? v).join(", ")}</span>
+        <span className="truncate text-xs text-ink-500">{r.vendors.map((v) => VENDOR_NAMES[v] ?? v).join(", ")}</span>
       )}
       {!r.builtin && (
         <>
-          <button className="text-xs text-neutral-400 hover:text-neutral-100" onClick={() => setEditing(r)}>
+          <button className="text-xs text-ink-400 hover:text-ink-100" onClick={() => setEditing(r)}>
             {t("tree.edit")}
           </button>
           <button className="text-xs text-red-400 hover:text-red-300" onClick={() => void remove(r)}>
@@ -95,19 +95,19 @@ export function HighlightPanel({ onClose }: { onClose: () => void }) {
               onChange={(e) => void run(highlightSetEnabled(e.target.checked))} />
             {t("highlight.enabled")}
           </label>
-          <p className="text-xs text-neutral-400">{t("highlight.help")}</p>
+          <p className="text-xs text-ink-400">{t("highlight.help")}</p>
           {error && <p className="text-sm text-red-400">{error}</p>}
           <section>
             <div className="mb-1 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-neutral-300">{t("highlight.custom")}</h3>
-              <button className="text-xs text-sky-400 hover:text-sky-300" onClick={() => setEditing(null)}>{t("highlight.add")}</button>
+              <h3 className="text-sm font-semibold text-ink-300">{t("highlight.custom")}</h3>
+              <button className="text-xs text-brand-400 hover:text-brand-300" onClick={() => setEditing(null)}>{t("highlight.add")}</button>
             </div>
-            {custom.length === 0 ? <p className="text-xs text-neutral-500">{t("highlight.customEmpty")}</p>
-              : <ul className="divide-y divide-neutral-800">{custom.map(row)}</ul>}
+            {custom.length === 0 ? <p className="text-xs text-ink-500">{t("highlight.customEmpty")}</p>
+              : <ul className="divide-y divide-ink-800">{custom.map(row)}</ul>}
           </section>
           <section>
-            <h3 className="mb-1 text-sm font-semibold text-neutral-300">{t("highlight.builtin")}</h3>
-            <ul className="divide-y divide-neutral-800">{builtin.map(row)}</ul>
+            <h3 className="mb-1 text-sm font-semibold text-ink-300">{t("highlight.builtin")}</h3>
+            <ul className="divide-y divide-ink-800">{builtin.map(row)}</ul>
           </section>
         </div>
       )}
@@ -162,7 +162,7 @@ function RuleEditor({ rule, onCancel, onSave }: EditorProps) {
       {check && <p className={`text-xs ${check.ok ? "text-emerald-400" : "text-red-400"}`}>{check.text}</p>}
       <div className="flex flex-wrap items-center gap-4 text-sm">
         <label className="flex items-center gap-2">
-          <span className="text-neutral-400">{t("highlight.color")}</span>
+          <span className="text-ink-400">{t("highlight.color")}</span>
           <select className={`${input} w-40`} value={form.color} onChange={(e) => set("color", e.target.value as RuleInput["color"])}>
             {COLORS.map((c) => <option key={c} value={c}>{t(`highlight.colors.${c}`)}</option>)}
           </select>
@@ -176,15 +176,15 @@ function RuleEditor({ rule, onCancel, onSave }: EditorProps) {
         </label>
       </div>
       <div className="text-sm">
-        <span className="text-neutral-400">{t("highlight.vendors")}</span>
+        <span className="text-ink-400">{t("highlight.vendors")}</span>
         <div className="mt-1 flex flex-wrap gap-1">
           <button type="button" onClick={() => set("vendors", [])}
-            className={`rounded border px-2 py-0.5 text-xs ${form.vendors.length === 0 ? "border-sky-600 text-sky-300" : "border-neutral-700 text-neutral-400"}`}>
+            className={`rounded-md border px-2 py-0.5 text-xs ${form.vendors.length === 0 ? "border-brand-600 text-brand-300" : "border-ink-700 text-ink-400"}`}>
             {t("highlight.allVendors")}
           </button>
           {VENDOR_IDS.map((v) => (
             <button key={v} type="button" onClick={() => toggleVendor(v)}
-              className={`rounded border px-2 py-0.5 text-xs ${form.vendors.includes(v) ? "border-sky-600 text-sky-300" : "border-neutral-700 text-neutral-400"}`}>
+              className={`rounded-md border px-2 py-0.5 text-xs ${form.vendors.includes(v) ? "border-brand-600 text-brand-300" : "border-ink-700 text-ink-400"}`}>
               {VENDOR_NAMES[v]}
             </button>
           ))}

@@ -60,10 +60,10 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
 
   return (
     <Modal title={t("vault.panelTitle")} onClose={onClose} wide>
-      <div className="mb-3 flex gap-2 border-b border-neutral-800 text-sm">
+      <div className="mb-3 flex gap-2 border-b border-ink-800 text-sm">
         {(["vault", "hosts"] as const).map((k) => (
           <button key={k} onClick={() => setTab(k)}
-            className={`px-2 pb-2 ${tab === k ? "border-b-2 border-sky-500 text-neutral-100" : "text-neutral-400"}`}>
+            className={`px-2 pb-2 ${tab === k ? "border-b-2 border-brand-500 text-ink-100" : "text-ink-400"}`}>
             {k === "vault" ? t("vault.tabCredentials") : t("vault.tabHosts", { n: hosts.length })}
           </button>
         ))}
@@ -72,7 +72,7 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
 
       {tab === "vault" && unlocked === false && (
         <div className="space-y-3 text-sm">
-          <p className="text-neutral-300">{t("vault.locked")}</p>
+          <p className="text-ink-300">{t("vault.locked")}</p>
           <button className={btnPrimary} onClick={unlock}>{t("vault.unlockOrCreate")}</button>
         </div>
       )}
@@ -80,22 +80,22 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
       {tab === "vault" && unlocked && (
         <div className="space-y-4">
           <table className="w-full text-sm">
-            <thead className="text-left text-xs text-neutral-500">
+            <thead className="text-left text-xs text-ink-500">
               <tr><th className="pb-1">{t("vault.colLabel")}</th><th>{t("vault.colKind")}</th><th>{t("vault.colUser")}</th><th>{t("vault.colDetail")}</th><th /></tr>
             </thead>
             <tbody>
               {items.length === 0 && (
-                <tr><td colSpan={5} className="py-2 text-neutral-500">{t("vault.empty")}</td></tr>
+                <tr><td colSpan={5} className="py-2 text-ink-500">{t("vault.empty")}</td></tr>
               )}
               {items.map((c) => (
-                <tr key={c.id} className="border-t border-neutral-800">
+                <tr key={c.id} className="border-t border-ink-800">
                   <td className="py-1.5">{c.label}</td>
                   <td>{c.kind === "password" ? t("vault.kindPassword") : t("vault.kindKey")}</td>
-                  <td className="text-neutral-400">{c.username ?? "—"}</td>
-                  <td className="max-w-[14rem] truncate font-mono text-xs text-neutral-500" title={c.note ?? ""}>{c.note ?? ""}</td>
+                  <td className="text-ink-400">{c.username ?? "—"}</td>
+                  <td className="max-w-[14rem] truncate font-mono text-xs text-ink-500" title={c.note ?? ""}>{c.note ?? ""}</td>
                   <td className="space-x-2 whitespace-nowrap text-right">
                     {c.kind === "private_key" && (
-                      <button className="text-xs text-sky-400 hover:underline"
+                      <button className="text-xs text-brand-400 hover:underline"
                         onClick={() => run(async () => setPublicKey(await vaultPublicKey(c.id)))}>{t("vault.publicKey")}</button>
                     )}
                     <button className="text-xs text-red-400 hover:underline"
@@ -110,7 +110,7 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
           </table>
           {publicKey && (
             <div className="space-y-1">
-              <p className="text-xs text-neutral-400">{t("vault.copyPublic")}</p>
+              <p className="text-xs text-ink-400">{t("vault.copyPublic")}</p>
               <textarea readOnly className={`${input} h-16 font-mono text-xs`} value={publicKey}
                 onFocus={(e) => e.currentTarget.select()} />
             </div>
@@ -119,7 +119,7 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
             const saved = await vaultAdd(label, username, secret);
             setPublicKey(saved.publicKey);
           })} />
-          <div className="flex justify-between border-t border-neutral-800 pt-3">
+          <div className="flex justify-between border-t border-ink-800 pt-3">
             <button className={btn} onClick={changeMaster}>{t("vault.changeMaster")}</button>
             <button className={btnDanger} onClick={() => run(vaultLock)}>{t("vault.lock")}</button>
           </div>
@@ -128,18 +128,18 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
 
       {tab === "hosts" && (
         <table className="w-full text-sm">
-          <thead className="text-left text-xs text-neutral-500">
+          <thead className="text-left text-xs text-ink-500">
             <tr><th className="pb-1">{t("vault.colHost")}</th><th>{t("vault.colKind")}</th><th>{t("vault.colFingerprint")}</th><th /></tr>
           </thead>
           <tbody>
             {hosts.length === 0 && (
-              <tr><td colSpan={4} className="py-2 text-neutral-500">{t("vault.noHosts")}</td></tr>
+              <tr><td colSpan={4} className="py-2 text-ink-500">{t("vault.noHosts")}</td></tr>
             )}
             {hosts.map((h) => (
-              <tr key={h.line} className="border-t border-neutral-800">
+              <tr key={h.line} className="border-t border-ink-800">
                 <td className="py-1.5">{h.hosts}</td>
-                <td className="text-neutral-400">{h.algorithm}</td>
-                <td className="font-mono text-xs text-neutral-400">{h.fingerprint}</td>
+                <td className="text-ink-400">{h.algorithm}</td>
+                <td className="font-mono text-xs text-ink-400">{h.fingerprint}</td>
                 <td className="text-right">
                   <button className="text-xs text-red-400 hover:underline"
                     onClick={() => run(() => knownHostsRemove(h.line))}>{t("vault.forget")}</button>
@@ -175,7 +175,7 @@ function AddCredential({ onAdd }: { onAdd: (label: string, username: string | nu
   };
 
   return (
-    <form onSubmit={submit} className="space-y-2 rounded border border-neutral-800 p-3">
+    <form onSubmit={submit} className="space-y-2 rounded-md border border-ink-800 p-3">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">{t("vault.addTitle")}</h3>
         <select className={field} value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
@@ -207,7 +207,7 @@ function AddCredential({ onAdd }: { onAdd: (label: string, username: string | nu
         <Label text={t("vault.passphrase")}><input className={input} type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></Label>
       )}
       {mode === "generate" && (
-        <p className="text-xs text-neutral-500">{t("vault.generateHelp")}</p>
+        <p className="text-xs text-ink-500">{t("vault.generateHelp")}</p>
       )}
       <div className="flex justify-end"><button type="submit" className={btnPrimary}>{t("vault.saveToVault")}</button></div>
     </form>

@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 // Panel SFTP lateral: explora el servidor de la pestaña enfocada sobre su misma conexión SSH.
 // Arrastrar archivos del sistema al panel los sube a la carpeta abierta; arrastrar una fila
 // sobre una carpeta la mueve allí.
@@ -214,22 +215,22 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
   });
 
   const date = new Intl.DateTimeFormat(lang, { dateStyle: "short", timeStyle: "short" });
-  const tool = "rounded px-1.5 py-0.5 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-40";
+  const tool = "rounded-md px-1.5 py-0.5 text-ink-400 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40";
   const ready = sessionId !== null && !!path;
 
   return (
     <aside ref={panel} aria-label={t("sftp.title")} data-testid="sftp-panel"
-      className={`relative flex w-96 shrink-0 flex-col border-l border-neutral-800 bg-neutral-900/60 text-sm ${dropping ? "ring-2 ring-inset ring-sky-500" : ""}`}>
-      <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2">
-        <span className="font-semibold">{t("sftp.title")}</span>
-        <button onClick={onClose} aria-label={t("common.close")} className="text-neutral-500 hover:text-neutral-200">×</button>
+      className={`relative flex w-96 shrink-0 flex-col border-l border-ink-800/80 bg-ink-900 text-sm ${dropping ? "ring-2 ring-inset ring-brand-500" : ""}`}>
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-800/80 px-4">
+        <span className="font-semibold tracking-tight text-ink-50">{t("sftp.title")}</span>
+        <button onClick={onClose} aria-label={t("common.close")} className="grid h-6 w-6 place-items-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100"><X size={15} aria-hidden /></button>
       </div>
 
       {sessionId === null ? (
-        <p className="p-3 text-neutral-500">{notSsh ? t("sftp.notSsh") : t("sftp.noSession")}</p>
+        <p className="p-3 text-ink-500">{notSsh ? t("sftp.notSsh") : t("sftp.noSession")}</p>
       ) : (
         <>
-          <div className="flex items-center gap-0.5 border-b border-neutral-800 px-2 py-1">
+          <div className="flex items-center gap-0.5 border-b border-ink-800 px-2 py-1">
             <button className={tool} disabled={!ready || path === "/"} title={t("sftp.up")} aria-label={t("sftp.up")}
               onClick={() => path && void load(parentRemote(path))}>↑</button>
             <button className={tool} disabled={sessionId === null} title={t("sftp.home")} aria-label={t("sftp.home")}
@@ -240,7 +241,7 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
               onClick={() => void newFolder()}>＋📁</button>
             <button className={tool} disabled={!ready} title={t("sftp.upload")} aria-label={t("sftp.upload")}
               onClick={() => void pickUpload()}>⇪</button>
-            <span className="mx-1 h-4 w-px bg-neutral-800" />
+            <span className="mx-1 h-4 w-px bg-ink-800" />
             <button className={tool} disabled={!entry || entry.kind === "dir"} aria-label={t("sftp.download")}
               title={downloadDir ? `${t("sftp.download")} · ${t("sftp.downloadTo", { dir: downloadDir })}` : t("sftp.download")}
               onClick={() => entry && download(entry)}>⇩</button>
@@ -249,16 +250,16 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
             <button className={tool} disabled={!entry} title={t("sftp.remove")} aria-label={t("sftp.remove")}
               onClick={() => entry && void remove(entry)}>🗑</button>
           </div>
-          <div className="truncate border-b border-neutral-800 px-3 py-1 font-mono text-xs text-neutral-400" title={path ?? ""}
+          <div className="truncate border-b border-ink-800 px-3 py-1 font-mono text-xs text-ink-400" title={path ?? ""}
             data-testid="sftp-path">
-            {busy && <span className="mr-1 animate-pulse text-sky-400">●</span>}{path ?? "…"}
+            {busy && <span className="mr-1 animate-pulse text-brand-400">●</span>}{path ?? "…"}
           </div>
-          {error && <p role="alert" className="border-b border-neutral-800 px-3 py-1 text-xs text-red-400">{error}</p>}
-          {info && !error && <p className="border-b border-neutral-800 px-3 py-1 text-xs text-emerald-400">{info}</p>}
+          {error && <p role="alert" className="border-b border-ink-800 px-3 py-1 text-xs text-red-400">{error}</p>}
+          {info && !error && <p className="border-b border-ink-800 px-3 py-1 text-xs text-emerald-400">{info}</p>}
 
           <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full table-fixed text-left">
-              <thead className="sticky top-0 bg-neutral-900 text-xs text-neutral-500">
+              <thead className="sticky top-0 bg-ink-900 text-xs text-ink-500">
                 <tr>
                   <th className="px-3 py-1 font-normal">{t("sftp.colName")}</th>
                   <th className="w-20 px-2 py-1 text-right font-normal">{t("sftp.colSize")}</th>
@@ -268,7 +269,7 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
               <tbody>
                 {path && path !== "/" && (
                   <tr {...dropTarget(parentRemote(path))} onDoubleClick={() => void load(parentRemote(path))}
-                    className={`cursor-default text-neutral-500 ${dragOver === parentRemote(path) ? "bg-sky-900/50" : ""}`}>
+                    className={`cursor-default text-ink-500 ${dragOver === parentRemote(path) ? "bg-brand-900/50" : ""}`}>
                     <td className="px-3 py-0.5" colSpan={3}>📁 ..</td>
                   </tr>
                 )}
@@ -280,21 +281,21 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
                       {...(e.kind === "dir" ? dropTarget(full) : {})}
                       onClick={() => setSelected(e.name)}
                       onDoubleClick={() => (e.kind === "dir" ? void load(full) : download(e))}
-                      className={`cursor-default ${selected === e.name ? "bg-sky-900/40" : "hover:bg-neutral-800/60"} ${dragOver === full ? "bg-sky-900/60" : ""}`}>
+                      className={`cursor-default ${selected === e.name ? "bg-brand-900/40" : "hover:bg-ink-800/60"} ${dragOver === full ? "bg-brand-900/60" : ""}`}>
                       <td className="truncate px-3 py-0.5" title={e.name}>{icon(e)} {e.name}</td>
-                      <td className="px-2 py-0.5 text-right text-xs text-neutral-400">{e.kind === "dir" ? "" : formatBytes(e.size)}</td>
-                      <td className="truncate px-2 py-0.5 text-xs text-neutral-500">{e.modified ? date.format(e.modified * 1000) : ""}</td>
+                      <td className="px-2 py-0.5 text-right text-xs text-ink-400">{e.kind === "dir" ? "" : formatBytes(e.size)}</td>
+                      <td className="truncate px-2 py-0.5 text-xs text-ink-500">{e.modified ? date.format(e.modified * 1000) : ""}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            {listing && listing.entries.length === 0 && <p className="px-3 py-2 text-neutral-500">{t("sftp.empty")}</p>}
+            {listing && listing.entries.length === 0 && <p className="px-3 py-2 text-ink-500">{t("sftp.empty")}</p>}
           </div>
 
           {transfers.length > 0 && <Transfers items={transfers} onClear={() => setTransfers((ts) => ts.filter((x) => x.state === "running"))} />}
           {dropping && path && (
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded bg-sky-700/90 px-3 py-2 text-center text-xs font-medium">
+            <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-md bg-brand-700/90 px-3 py-2 text-center text-xs font-medium">
               {t("sftp.dropHere", { path })}
             </div>
           )}
@@ -307,10 +308,10 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
 function Transfers({ items, onClear }: { items: Transfer[]; onClear: () => void }) {
   const { t } = useI18n();
   return (
-    <div className="max-h-48 overflow-auto border-t border-neutral-800 px-3 py-2 text-xs" data-testid="sftp-transfers">
-      <div className="mb-1 flex items-center justify-between text-neutral-500">
+    <div className="max-h-48 overflow-auto border-t border-ink-800 px-3 py-2 text-xs" data-testid="sftp-transfers">
+      <div className="mb-1 flex items-center justify-between text-ink-500">
         <span>{t("sftp.transfers")}</span>
-        <button onClick={onClear} className="hover:text-neutral-200">{t("sftp.clear")}</button>
+        <button onClick={onClear} className="hover:text-ink-200">{t("sftp.clear")}</button>
       </div>
       {items.map((x) => {
         const p = x.progress;
@@ -318,17 +319,17 @@ function Transfers({ items, onClear }: { items: Transfer[]; onClear: () => void 
         return (
           <div key={x.id} className="mb-1.5" data-state={x.state}>
             <div className="flex items-center gap-2">
-              <span className="text-neutral-500">{x.dir === "up" ? t("sftp.up_") : t("sftp.down_")}</span>
+              <span className="text-ink-500">{x.dir === "up" ? t("sftp.up_") : t("sftp.down_")}</span>
               <span className="min-w-0 flex-1 truncate" title={x.label}>{x.label}</span>
               {x.state === "running" && (
-                <button onClick={() => void transferCancel(x.id)} className="text-neutral-500 hover:text-red-400">{t("sftp.cancel")}</button>
+                <button onClick={() => void transferCancel(x.id)} className="text-ink-500 hover:text-red-400">{t("sftp.cancel")}</button>
               )}
             </div>
             {x.state === "running" && (
               <>
-                <div className="mt-0.5 h-1 rounded bg-neutral-800"><div className="h-1 rounded bg-sky-500" style={{ width: `${pct}%` }} /></div>
+                <div className="mt-0.5 h-1 rounded-md bg-ink-800"><div className="h-1 rounded-md bg-brand-500" style={{ width: `${pct}%` }} /></div>
                 {p && (
-                  <div className="text-neutral-500">
+                  <div className="text-ink-500">
                     {formatBytes(p.done)} / {formatBytes(p.total)}
                     {p.filesTotal > 1 ? ` · ${t("sftp.files", { done: p.filesDone, total: p.filesTotal })}` : ""}
                   </div>
@@ -337,7 +338,7 @@ function Transfers({ items, onClear }: { items: Transfer[]; onClear: () => void 
             )}
             {x.state === "done" && <div className="truncate text-emerald-400" title={x.detail}>{t("sftp.done", { path: x.detail ?? "" })}</div>}
             {x.state === "failed" && <div className="text-red-400">{t("sftp.failed", { error: x.detail ?? "" })}</div>}
-            {x.state === "cancelled" && <div className="text-neutral-500">{t("sftp.cancelled")}</div>}
+            {x.state === "cancelled" && <div className="text-ink-500">{t("sftp.cancelled")}</div>}
           </div>
         );
       })}

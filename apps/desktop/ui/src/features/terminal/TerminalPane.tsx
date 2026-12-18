@@ -10,6 +10,7 @@ import {
 import { useDialogs } from "../dialogs/Dialogs";
 import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
+import { useTheme } from "../theme/ThemeProvider";
 
 export interface PaneState {
   title?: string;
@@ -47,9 +48,16 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
  * Un panel = un xterm.js + una sesión SSH en Rust. El terminal (y su scrollback) vive
  * lo que vive el panel; la sesión se puede reabrir dentro con "Reconectar".
  */
+/** Fuente del terminal: JetBrains Mono va incluida en la app; el resto son reservas del sistema. */
+const TERMINAL_FONT = "'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace";
+
+
 export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror }: Props) {
   const dialogs = useDialogs();
   const t = useT();
+  const { def: themeDef } = useTheme();
+  const themeRef = useRef(themeDef.terminal);
+  themeRef.current = themeDef.terminal;
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -60,13 +68,20 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   cbs.current = { onState, onShortcut, tr: t, mirror };
   const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
 
+  // Cambio de tema en caliente: xterm repinta con la paleta nueva.
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = themeDef.terminal;
+  }, [themeDef]);
+
   useEffect(() => {
     const term = new Terminal({
       cursorBlink: true,
-      fontFamily: "ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace",
+      fontFamily: TERMINAL_FONT,
       fontSize: 14,
+      lineHeight: 1.15,
+      cursorStyle: "bar",
       scrollback: 10_000,
-      theme: { background: "#0a0a0a" },
+      theme: themeRef.current,
     });
     termRef.current = term;
     const fit = new FitAddon();
@@ -281,16 +296,16 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
 
   return (
     <div data-pane-focused={active && focused ? "" : undefined}
-      className={`relative min-h-0 min-w-0 flex-1 ${focused ? (mirror ? "ring-2 ring-amber-500/70" : "ring-1 ring-sky-700/60") : ""}`}
+      className={`relative min-h-0 min-w-0 flex-1 bg-ink-950 ${focused ? (mirror ? "ring-2 ring-inset ring-amber-500/70" : "ring-1 ring-inset ring-brand-500/30") : ""}`}
       onMouseDown={onFocus}>
-      <div ref={host} className="h-full w-full p-1" />
+      <div ref={host} className="h-full w-full" />
       {closed && (
-        <div className="absolute bottom-3 right-3 flex items-center gap-3 rounded border border-neutral-700 bg-neutral-900/95 px-3 py-2 text-sm shadow-lg">
-          <span className="text-neutral-300">
+        <div className="absolute bottom-4 right-4 flex items-center gap-3 rounded-lg border border-ink-700/80 bg-ink-900/90 px-3.5 py-2.5 text-sm shadow-xl shadow-black/50 backdrop-blur">
+          <span className="text-ink-300">
             {closed.text}
             {closed.retryIn !== undefined && t("terminal.retryIn", { s: closed.retryIn })}
           </span>
-          <button className="rounded bg-sky-600 px-2 py-1 text-xs font-medium hover:bg-sky-500"
+          <button className="rounded-md bg-brand-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-500"
             onClick={() => connectRef.current()}>{t("terminal.reconnect")}</button>
         </div>
       )}

@@ -30,17 +30,17 @@ export function HostKeyDialog() {
     <Modal title={changed ? t("hostKey.changedTitle") : t("hostKey.unknownTitle")} onClose={() => answer("reject")}>
       <div className="space-y-3 text-sm">
         {changed ? (
-          <p className="rounded border border-red-700 bg-red-950/60 p-2 text-red-200">
+          <p className="rounded-md border border-red-700 bg-red-950/60 p-2 text-red-200">
             {t("hostKey.changedBody", { target })}
           </p>
         ) : (
-          <p className="text-neutral-300">{t("hostKey.unknownBody", { target })}</p>
+          <p className="text-ink-300">{t("hostKey.unknownBody", { target })}</p>
         )}
         <dl className="space-y-1 font-mono text-xs">
-          <div><dt className="inline text-neutral-500">{t("hostKey.type")}: </dt><dd className="inline">{current.algorithm}</dd></div>
-          <div><dt className="inline text-neutral-500">{t("hostKey.fingerprint")}: </dt><dd className="inline break-all text-neutral-100">{current.fingerprint}</dd></div>
+          <div><dt className="inline text-ink-500">{t("hostKey.type")}: </dt><dd className="inline">{current.algorithm}</dd></div>
+          <div><dt className="inline text-ink-500">{t("hostKey.fingerprint")}: </dt><dd className="inline break-all text-ink-100">{current.fingerprint}</dd></div>
           {changed && (
-            <div><dt className="inline text-neutral-500">{t("hostKey.saved")}: </dt><dd className="inline break-all text-neutral-400">{current.previousFingerprint}</dd></div>
+            <div><dt className="inline text-ink-500">{t("hostKey.saved")}: </dt><dd className="inline break-all text-ink-400">{current.previousFingerprint}</dd></div>
           )}
         </dl>
         <div className="flex justify-end gap-2 pt-1">
