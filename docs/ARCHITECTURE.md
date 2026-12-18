@@ -1,0 +1,283 @@
+# TermX · Arquitectura, plan y prueba de concepto
+
+> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 21 tests en verde, incluida una sesión SSH real contra un simulador de equipos.
+
+## 1. Validación del stack tecnológico
+
+| Pieza | Veredicto | Por qué |
+|---|---|---|
+| Rust + Tokio | ✅ Sí | Sin GC, memoria predecible. Una sesión inactiva cuesta unos KB (tareas Tokio, no hilos del SO). |
+| Tauri v2 (2.13) | ✅ Sí | Usa el WebView del sistema: instalador de ~10 MB y una fracción de la RAM de Electron. Capabilities v2 para restringir qué comandos puede invocar la UI. |
+| russh 0.66 (+ russh-sftp 4) | ✅ Sí, con matriz de pruebas | Async nativo sobre Tokio, multiplexa PTY + SFTP + túneles sobre una conexión, `connect_stream` permite ProxyJump encadenado. Riesgo: equipos muy antiguos (solo `ssh-dss`/DH-group1). Se mitiga con el modo `legacy_algorithms` y probando pronto contra hardware real. |
+| xterm.js 6 + addons WebGL / fit / search | ✅ Sí | El estándar de VS Code. En Linux (WebKitGTK) el WebGL puede fallar: caer a renderer DOM automáticamente. |
+| serialport 4 | ⚠️ Con matiz | Es bloqueante. Usar `tokio-serial` o un hilo dedicado por puerto; nunca dentro de un comando async. |
+| reqwest 0.13 | ✅ Sí | Sin TLS por defecto (solo loopback) → binario más pequeño. TLS solo si algún día hay proveedores remotos. |
+| regex 1.13 | ✅ Sí | Motor de autómatas finitos sin backtracking: tiempo lineal garantizado, apto para ejecutarse sobre cada paquete. |
+
+### Las seis reglas para RAM baja, concurrencia y cero bloqueos
+
+1. **Un solo runtime.** Reutilizar el runtime Tokio de Tauri (`tauri::async_runtime`); no crear un segundo runtime.
+2. **Comandos finos y async.** Los `#[tauri::command]` solo validan y envían mensajes a actores. CPU pesada (Argon2, búsquedas en logs grandes) va a `spawn_blocking`. El hilo principal (event loop del WebView) nunca espera.
+3. **Un actor por sesión.** Cada sesión es una tarea Tokio dueña de su estado; la UI le habla por canales. Sin `Mutex` global sobre las sesiones.
+4. **Streaming por `tauri::ipc::Channel`, no por eventos.** La salida del PTY se agrupa (≈8 ms o 32 KB) y se envía como bytes crudos por un `Channel` ordenado. Esto reduce miles de mensajes IPC por segundo a ~120.
+5. **Backpressure de punta a punta.** Colas `mpsc` acotadas en Rust + control de flujo por *watermarks* de xterm.js (`write(data, callback)`): si la pestaña no da abasto, se deja de leer del socket y el servidor SSH frena. Un `cat` de 1 GB no congela nada ni dispara la RAM.
+6. **Trabajo opcional = cero coste cuando está apagado.** El fingerprinting usa `try_send` (si se atrasa, descarta análisis, nunca pantalla). La IA no tiene ni cliente HTTP ni tareas cuando el interruptor está en OFF, y su panel React se carga con `React.lazy`.
+
+Además: limitar el *scrollback* por pestaña (10 000 líneas por defecto, el mayor consumo de RAM real) y mandar los logs a disco; perfil release con `lto = "thin"`, `codegen-units = 1`, `strip = true`; verificar llaves de host con `known_hosts` propio (TOFU) usando `russh::keys::check_known_hosts`.
+
+## 2. Arquitectura del sistema
+
+```text
+┌─ FRONTEND · WebView del SO · React 19 + TypeScript + Tailwind ───────────────────────────────┐
+│                                                                                              │
+│ Árbol de sesiones + Ctrl+K   Pestañas / split panes   Panel SFTP     Panel IA (lazy)         │
+│ herencia de propiedades      xterm.js + WebGL         drag & drop    oculto si IA = OFF      │
+└───────┬─────────────────────────────────────────────────┴────────────────────────────────────┘
+        │ invoke(): connect, write, resize,               ▲ Channel<bytes>: salida del PTY
+        │ multi_exec, sftp_*, ai_suggest                  │ Channel<Fingerprint>: vendor/OS/modo
+════════╪═════ IPC Tauri v2 · solo comandos permitidos ═══╪═════════════════════════════════════
+        ▼                                                 │
+┌───────┴─ BACKEND RUST · runtime Tokio de Tauri ─────────┴────────────────────────────────────┐
+│                                                                                              │
+│ commands/ (capa fina) ──► AppState { SessionManager, Vault, AiController, License }          │
+│                                                                                              │
+│ ┌─ SessionManager · 1 actor Tokio por sesión ──────────────────────────────────────────────┐ │
+│ │ Transport: SSH (russh) | Telnet | Serial                                                 │ │
+│ │ salida PTY ─┬─► Batcher (8 ms / 32 KB) ─► Channel ─► xterm.js                            │ │
+│ │             ├─► try_send ─► actor de fingerprinting ─► watch<Fingerprint> ─► UI          │ │
+│ │             └─► Logger (archivo con timestamps)                                          │ │
+│ │ PtyWriter ◄── teclado | snippets | Multi-Exec | "Insertar" de la IA                      │ │
+│ └───────────────────┬──────────────────────────────────────────────────────────────────────┘ │
+│                     │ snapshot bajo demanda (solo si IA = ON)                                │
+│                     ▼                                                                        │
+│ ┌─ Motor de Fingerprinting ────────────────┐      ┌─ AiController (interruptor) ───────────┐ │
+│ │ C1 banner SSH                            │      │ OFF: sin adaptador, 0 RAM / 0 CPU      │ │
+│ │ C2 prompt / MOTD                         │ ──►  │ ON : Sanitizer ─► AiAdapter (trait)    │ │
+│ │ C3 errores de sintaxis                   │      │      Ollama | LM Studio | llama.cpp    │ │
+│ │ C4 metadatos manuales                    │      │ Sugerencia + riesgo ─► "Insertar"      │ │
+│ └──────────────────────────────────────────┘      └────────────────────┬───────────────────┘ │
+│ Vault (Argon2id + AES-256-GCM) · License (Ed25519 offline) · Settings  │                     │
+└───────┬────────────────────────────────────────────────────────────────┬─────────────────────┘
+        │ SSH / Telnet / Serial                                          │ HTTP solo 127.0.0.1
+        ▼                                                                ▼
+  Linux · Cisco · Huawei · Juniper · Nokia ·                   Ollama :11434 · LM Studio :1234
+  MikroTik · FortiGate · HP Comware / Aruba                    llama.cpp :8080 (procesos locales)
+```
+
+**Puntos clave**
+
+- **Camino caliente** (salida del equipo a la pantalla): PTY → batcher → `Channel` → xterm.js. Nada más se interpone; el fingerprinting y el logger reciben una copia (`Bytes::clone` = un contador de referencias, sin copiar memoria).
+- **Fingerprinting** es una máquina de estados pura y síncrona (sin I/O, sin async) dentro de su propio actor. Publica cambios por `watch`, que la UI usa para el distintivo de la pestaña, el color y las advertencias de Multi-Exec.
+- **La IA nunca escucha en segundo plano.** El contexto (fabricante, OS, modo, últimas N líneas) se construye **bajo demanda** cuando el usuario pide ayuda, se sanitiza y se envía solo a `127.0.0.1`. La respuesta vuelve como texto para **insertar**; no existe ninguna ruta de código que la ejecute.
+- **Desacople real:** `termx-ai` no depende de `termx-ssh` ni de `termx-fingerprint`. Recibe un DTO (`DeviceContext`). El puente (`to_ai_context`) vive en la app. Compilando con `--no-default-features` la IA ni siquiera entra en el binario.
+
+### Motor de fingerprinting (cascada)
+
+| Capa | Entrada | Ejemplos | Confianza |
+|---|---|---|---|
+| C1 Handshake | Banner `SSH-2.0-…` | `Cisco-1.25`, `HUAWEI-1.5`, `Comware-7.1`, `ROSSSH` | 0.7 (OpenSSH solo 0.25: también lo usan Junos, SR OS, AOS-CX) |
+| C2 Prompt / MOTD | Última línea sin terminar (≤ 256 B) | `<HW>` / `[HW]`, `R1(config)#`, `user@mx>`, `A:PE#`, `[admin@MikroTik] >`, `FGT (interface) #` | 0.8 si la sintaxis es única; 0.6 si es compartida (Cisco/Aruba, Huawei/Comware) |
+| C3 Errores | Líneas completas | `% Invalid input detected`, `Error: Unrecognized command`, `syntax error, expecting`, `bad command name` | 0.95 |
+| C4 Manual | Etiqueta de la sesión | Vendor/OS configurado por el usuario | Desempata; con `force` gana siempre |
+
+El **modo** (usuario / privilegiado / configuración) siempre sale del prompt. El prompt define una *familia sintáctica* y las demás capas eligen el fabricante dentro de ella: por ejemplo `<HPE-5130>` + banner `Comware` = HPE Comware, no Huawei. Si la familia cambia (saltaste de un bastion Linux a un router), la evidencia de errores anterior se descarta.
+
+## 3. Estructura de carpetas
+
+Lo marcado con ✅ ya existe en la rama de la PoC.
+
+```text
+termx/
+├── Cargo.toml                    ✅ workspace (edición 2024, perfil release optimizado)
+├── package.json · pnpm-workspace.yaml
+├── apps/
+│   ├── desktop/                  # aplicación Tauri v2
+│   │   ├── src-tauri/
+│   │   │   ├── tauri.conf.json
+│   │   │   ├── capabilities/     # permisos por ventana (principio de mínimo privilegio)
+│   │   │   └── src/
+│   │   │       ├── main.rs · lib.rs      # builder, plugins, AppState
+│   │   │       ├── state.rs              # SessionManager, Vault, AiController, License
+│   │   │       ├── commands/             # capa fina: session, sftp, vault, ai, settings
+│   │   │       └── ipc/                  # batcher + Channel<bytes>, tipos exportados a TS
+│   │   └── ui/                   # Vite + React 19 + TypeScript + Tailwind 4
+│   │       └── src/
+│   │           ├── app/                  # layout, rutas, providers, atajos globales
+│   │           ├── features/
+│   │           │   ├── sessions/         # árbol con herencia, paleta Ctrl+K
+│   │           │   ├── terminal/         # xterm.js, pestañas, splits, resaltado
+│   │           │   ├── multiexec/        # broadcast con advertencias por vendor/modo
+│   │           │   ├── sftp/ · snippets/ · vault/ · settings/
+│   │           │   └── ai/               # ← chunk lazy; no se descarga si IA = OFF
+│   │           ├── ipc/                  # bindings tipados (generados)
+│   │           └── stores/               # zustand, un store por feature
+│   └── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos
+├── crates/
+│   ├── termx-core/               # tipos de dominio, SessionId, eventos, trait Transport
+│   ├── termx-session/            # SessionManager (actores), perfiles, herencia
+│   ├── termx-ssh/                ✅ russh: auth, PTY, banner, legacy · luego ProxyJump y túneles
+│   ├── termx-sftp/               # russh-sftp
+│   ├── termx-serial/             # tokio-serial
+│   ├── termx-telnet/             # negociación IAC sobre TcpStream
+│   ├── termx-fingerprint/        ✅ motor de 4 capas (puro, sin I/O)
+│   ├── termx-highlight/          # reglas regex → ANSI (se desactiva en pantalla alternativa: vim, top)
+│   ├── termx-logging/            # logs por sesión con timestamps y rotación
+│   ├── termx-scripting/          # Lua embebido (mlua) + Python externo vía JSON-RPC
+│   ├── termx-vault/              # Argon2id + AES-256-GCM, zeroize, exportación portable
+│   ├── termx-license/            # licencias firmadas Ed25519, verificación offline, tiers
+│   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo
+│       └── src/providers/        ✅ ollama.rs · openai_compat.rs (LM Studio, llama.cpp)
+├── samples/                      ✅ capturas de consola para `termx-poc replay` y tests
+├── docs/                         ✅ este documento · ADRs
+└── .github/workflows/ci.yml      # build + test en Windows, macOS y Linux
+```
+
+Por qué así: cada protocolo y cada capacidad es un crate independiente que se prueba sin UI. `apps/desktop` solo compone. Los *tiers* comerciales se aplican en dos niveles: features de Cargo para lo que no se distribuye en un binario y un `LicenseGate` en runtime para lo que se desbloquea con licencia.
+
+## 4. Plan de desarrollo por fases
+
+Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equipo.
+
+| Fase | Duración | Entrega | Criterio de salida |
+|---|---|---|---|
+| **0 · Cimientos** | 1–2 sem | Workspace, CI en 3 SO, esqueleto Tauri con una pestaña xterm.js conectada a `termx-ssh` (✅ backend ya hecho en la PoC) | Conecta a un Linux y a un Cisco reales desde la app |
+| **1 · MVP núcleo SSH ultrarrápido** | 6–8 sem | Password y llaves (Ed25519, RSA), pestañas, split panes, árbol de sesiones con herencia, Ctrl+K, `known_hosts`, bóveda v1, logging con timestamps, reconexión, modo legacy | 50 pestañas abiertas < 300 MB; `cat` de 1 GB sin congelar la UI; sesión abierta < 1 s en LAN |
+| **2 · Conectividad** | 5–6 sem | ProxyJump/bastion encadenado, port forwarding L/R/D, panel SFTP con drag & drop, Serial, Telnet, barra de snippets | Matriz de pruebas con los 7 fabricantes objetivo en verde |
+| **3 · Inteligencia pasiva** | 4–5 sem | Fingerprinting integrado (distintivo, color de pestaña), resaltado regex en tiempo real, Multi-Exec con advertencias (sesiones en modo config, fabricantes mezclados) | ≥ 95 % de aciertos sobre la batería de capturas en `samples/` |
+| **4 · IA local opcional** | 4–6 sem | Interruptor maestro, detección de Ollama / LM Studio / llama.cpp, panel copiloto, "Insertar en terminal", explicar error, clasificación de riesgo | Con IA en OFF, 0 MB y 0 % CPU adicionales medidos |
+| **5 · V1.0 comercial** | 4–6 sem | Licencias Free/Pro/Enterprise, scripting Lua/Python, exportación portable de la bóveda, firma de código, instaladores, auto-updater | Instaladores firmados en los 3 SO y licencias verificadas offline |
+| **V2** | continuo | Sincronización cifrada de extremo a extremo, equipos y bóvedas compartidas, SSO, grabación y auditoría de sesiones, adaptadores IA externos con sanitización obligatoria, reglas de fingerprint y resaltado compartibles | — |
+
+**Reparto sugerido por niveles:** Free = SSH, Telnet, Serial, SFTP, pestañas, bóveda local, fingerprinting. Pro = Multi-Exec, scripting, túneles guardados, logging avanzado, copiloto IA local. Enterprise = sincronización y bóvedas de equipo, políticas centralizadas, auditoría, SSO, proveedores IA corporativos.
+
+## 5. Prueba de concepto
+
+### Qué hace
+
+```text
+termx-poc connect admin@10.0.0.1 [-k ~/.ssh/id_ed25519] [--legacy] [--vendor huawei] [--ai]
+termx-poc replay samples/huawei_vrp.txt [--banner SSH-2.0-HUAWEI-1.5] [--ai --ask "apaga la Gi0/0/2"]
+termx-fake-device --persona cisco|huawei|comware|juniper|mikrotik|linux --port 2222
+```
+
+1. Conecta con russh, captura el banner (C1) y abre un PTY con shell.
+2. Cada fragmento de salida va a la pantalla **y**, sin bloquear, al actor de fingerprinting (C2, C3). El título de la ventana muestra en vivo `Cisco CiscoIos · modo Config · LAB-RT01 · 95%`.
+3. Con `--ai`, detecta el proveedor local, lista modelos y deja la IA lista. `Ctrl+G` construye el contexto en ese momento, pide la sugerencia y la **inserta** en la línea de comandos sin pulsar Enter. Sin `--ai` no se crea nada.
+
+### Cómo se verificó
+
+- `cargo test --workspace`: 21 tests. 10 del motor (prompts de los 7 fabricantes + Linux, desempate por banner, errores con prompt personalizado, salto bastion → router, prompts partidos entre paquetes, hostnames con guiones en VRP), 6 de la IA (solo loopback, interruptor apagado por defecto, sanitización de secretos, riesgo, parseo), 4 de punta a punta con SSH real contra el simulador y 1 con un Ollama simulado que confirma que el contexto viaja y los secretos no.
+- Sesión interactiva real contra el simulador Cisco: `enable` → `conf t` → `end` → error → `exit`; el estado pasó por User → Privileged → Config → Privileged y la capa de errores subió la confianza al 95 %.
+- `cargo clippy --all-targets` sin avisos; compila también con `--no-default-features` (binario sin IA).
+- **No probado aún:** hardware real de cada fabricante ni un Ollama real (no había uno disponible en el entorno). Es lo primero de la Fase 0.
+
+### Código clave
+
+**Actor de fingerprinting por sesión** (`apps/termx-poc/src/pipeline.rs`): el camino caliente nunca espera.
+
+```rust
+pub fn observe(&self, chunk: &Bytes) {
+    let _ = self.data_tx.try_send(chunk.clone()); // refcount, sin copia; si está lleno se descarta el análisis
+}
+
+tokio::spawn(async move {
+    loop {
+        tokio::select! {
+            biased;
+            Some(cmd) = cmd_rx.recv() => match cmd {
+                Command::Banner(b) => publish(&state_tx, engine.on_banner(&b)),
+                Command::Hint(h) => publish(&state_tx, engine.set_manual_hint(h)),
+                Command::Snapshot { lines, reply } => {
+                    while let Ok(chunk) = data_rx.try_recv() { publish(&state_tx, engine.feed(&chunk)); }
+                    let _ = reply.send(SessionSnapshot {
+                        fingerprint: engine.current().clone(),
+                        recent_lines: engine.recent_lines(lines),
+                    });
+                }
+            },
+            chunk = data_rx.recv() => match chunk {
+                Some(chunk) => publish(&state_tx, engine.feed(&chunk)),
+                None => break,
+            },
+        }
+    }
+});
+```
+
+**Bucle de sesión** (`apps/termx-poc/src/main.rs`): un único escritor de pantalla.
+
+```rust
+let exit_status = loop {
+    tokio::select! {
+        ev = pty.events.recv() => match ev {
+            Some(PtyEvent::Data(chunk)) => {
+                stdout.write_all(&chunk).await?;   // en la app: batcher → Channel → xterm.js
+                stdout.flush().await?;
+                fp.observe(&chunk);                // copia no bloqueante al motor
+            }
+            Some(PtyEvent::Closed { exit_status }) => break exit_status,
+            None => break None,
+        },
+        Ok(()) = fp_updates.changed() => {
+            let title = status_line(&fp_updates.borrow_and_update());
+            stdout.write_all(format!("\x1b]0;{title}\x07").as_bytes()).await?;
+        }
+        Some(notice) = notice_rx.recv() => stdout.write_all(notice.as_bytes()).await?,
+    }
+};
+```
+
+**Reglas de prompt** (`crates/termx-fingerprint/src/rules.rs`, extracto): de lo más específico a lo más genérico.
+
+```rust
+r(Family::RouterOs,  r"^\[(?P<user>[^@\]\s]+)@(?P<host>[^\]]+)\]\s*(?P<path>/[^>]*)?>\s*$", ...),
+r(Family::SrosMd,    r"^\*?[AB]:(?P<user>[\w.\-]+)@(?P<host>[\w.\-]+)#\s*$", ...),
+r(Family::Junos,     r"^(?P<user>[\w.\-]+)@(?P<host>[\w.\-]+)(?::[\w\-:]+)?(?P<sym>[>#])\s*$", ...),
+r(Family::FortiOs,   r"^(?P<host>[\w.\-]+)\s(?:\((?P<ctx>[\w.\-]+)\)\s)?[#$]\s*$", ...),
+r(Family::VrpHuawei, r"^\[[~*](?P<host>[^\[\]\s]+)\]\s*$", ...),           // VRP8: solo Huawei
+r(Family::VrpLike,   r"^<(?P<host>[A-Za-z0-9][^<>\s]*)>\s*$", ...),        // Huawei o Comware
+r(Family::CiscoLike, r"^(?P<host>[A-Za-z0-9][\w.\-/:]*)(?:\((?P<ctx>[^()]+)\))?(?P<sym>[>#])\s*$", ...),
+```
+
+**Interruptor de IA** (`crates/termx-ai/src/controller.rs`): apagado no existe nada.
+
+```rust
+enum State {
+    Disabled,                                       // sin adaptador, sin cliente HTTP, sin tareas
+    Enabled { adapter: Arc<dyn AiAdapter>, model: String, context_lines: usize },
+}
+
+pub async fn disable(&self) {
+    let previous = std::mem::replace(&mut *self.state.write().expect("lock IA"), State::Disabled);
+    if let State::Enabled { adapter, .. } = previous {
+        adapter.release().await;                    // Ollama: keep_alive = 0 → descarga el modelo
+    }
+}
+```
+
+**Puerto de adaptadores** (`crates/termx-ai/src/adapter.rs`): añadir un proveedor es implementar esto.
+
+```rust
+#[async_trait]
+pub trait AiAdapter: Send + Sync {
+    fn kind(&self) -> ProviderKind;
+    async fn probe(&self) -> Result<ProviderInfo, AiError>;   // disponibilidad + modelos
+    async fn suggest(&self, ctx: &DeviceContext, task: &CopilotTask) -> Result<Suggestion, AiError>;
+    async fn release(&self) {}
+}
+```
+
+### Del CLI a Tauri (siguiente paso)
+
+En la app, el bucle de salida cambia `stdout` por un `tauri::ipc::Channel`:
+
+```rust
+#[tauri::command]
+async fn open_session(state: State<'_, AppState>, profile_id: String,
+                      on_data: Channel<InvokeResponseBody>,
+                      on_fingerprint: Channel<Fingerprint>) -> Result<SessionId, String> {
+    state.sessions.open(profile_id, on_data, on_fingerprint).await.map_err(|e| e.to_string())
+}
+```
+
+`on_data` recibe bloques agrupados como `InvokeResponseBody::Raw(Vec<u8>)` (ArrayBuffer en JS, sin JSON) que se escriben directamente con `term.write(new Uint8Array(buf))`.

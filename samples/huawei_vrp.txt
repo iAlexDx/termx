@@ -1,0 +1,13 @@
+Info: The max number of VTY users is 10.
+
+<PE-HW-01>display interface brief
+Interface                   PHY   Protocol  InUti OutUti
+GigabitEthernet0/0/1        up    up        0.01%  0.02%
+GigabitEthernet0/0/2        down  down         0%     0%
+<PE-HW-01>sh ip int br
+              ^
+Error: Unrecognized command found at '^' position.
+<PE-HW-01>system-view
+Enter system view, return user view with return command.
+[PE-HW-01]interface GigabitEthernet0/0/2
+[PE-HW-01-GigabitEthernet0/0/2]
