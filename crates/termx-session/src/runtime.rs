@@ -288,13 +288,17 @@ impl SessionHandle {
 
     /// La UI confirma que xterm.js pintó `bytes` (callback de `write`).
     pub fn ack(&self, bytes: usize) {
-        let prev = self
-            .flow
-            .unacked
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |u| {
-                Some(u.saturating_sub(bytes))
-            })
-            .unwrap_or(0);
+        // Resta con saturación (bucle CAS: `fetch_update` está obsoleto en Rust reciente).
+        let unacked = &self.flow.unacked;
+        let mut prev = unacked.load(Ordering::Acquire);
+        while let Err(actual) = unacked.compare_exchange_weak(
+            prev,
+            prev.saturating_sub(bytes),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            prev = actual;
+        }
         if prev.saturating_sub(bytes) <= LOW_WATERMARK {
             self.flow.drained.notify_waiters();
         }
