@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Modal, btn, btnPrimary, input } from "../../components/ui";
 import { VaultUnlock } from "../vault/VaultUnlock";
+import { useT } from "../../i18n";
 
 interface PromptOptions {
   title: string;
@@ -32,6 +33,7 @@ type Active =
   | { kind: "unlock"; reason?: string; resolve: (v: boolean) => void };
 
 export function DialogsProvider({ children, onVaultChanged }: { children: ReactNode; onVaultChanged: () => void }) {
+  const t = useT();
   const [queue, setQueue] = useState<Active[]>([]);
   const pendingUnlock = useRef<Promise<boolean> | null>(null);
   const push = useCallback((a: Active) => setQueue((q) => [...q, a]), []);
@@ -62,8 +64,8 @@ export function DialogsProvider({ children, onVaultChanged }: { children: ReactN
         <Modal title={active.title} onClose={() => { active.resolve(false); pop(); }}>
           <p className="mb-4 text-sm text-neutral-300">{active.message}</p>
           <div className="flex justify-end gap-2">
-            <button className={btn} onClick={() => { active.resolve(false); pop(); }}>Cancelar</button>
-            <button className={btnPrimary} autoFocus onClick={() => { active.resolve(true); pop(); }}>Aceptar</button>
+            <button className={btn} onClick={() => { active.resolve(false); pop(); }}>{t("common.cancel")}</button>
+            <button className={btnPrimary} autoFocus onClick={() => { active.resolve(true); pop(); }}>{t("common.accept")}</button>
           </div>
         </Modal>
       )}
@@ -76,6 +78,7 @@ export function DialogsProvider({ children, onVaultChanged }: { children: ReactN
 }
 
 function PromptDialog({ opts, onDone }: { opts: PromptOptions; onDone: (v: string | null) => void }) {
+  const t = useT();
   const [value, setValue] = useState(opts.initial ?? "");
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -90,8 +93,8 @@ function PromptDialog({ opts, onDone }: { opts: PromptOptions; onDone: (v: strin
             onChange={(e) => setValue(e.target.value)} />
         </label>
         <div className="flex justify-end gap-2">
-          <button type="button" className={btn} onClick={() => onDone(null)}>Cancelar</button>
-          <button type="submit" className={btnPrimary}>Aceptar</button>
+          <button type="button" className={btn} onClick={() => onDone(null)}>{t("common.cancel")}</button>
+          <button type="submit" className={btnPrimary}>{t("common.accept")}</button>
         </div>
       </form>
     </Modal>

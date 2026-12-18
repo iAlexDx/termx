@@ -25,6 +25,16 @@
 
 Además: limitar el *scrollback* por pestaña (10 000 líneas por defecto, el mayor consumo de RAM real) y mandar los logs a disco; perfil release con `lto = "thin"`, `codegen-units = 1`, `strip = true`; verificar llaves de host con `known_hosts` propio (TOFU) usando `russh::keys::check_known_hosts`.
 
+### Multilenguaje (requisito transversal)
+
+TermX se distribuye al menos en **español e inglés**, y cada idioma nuevo debe costar solo un archivo de traducción.
+
+- **UI:** módulo propio y sin dependencias en `apps/desktop/ui/src/i18n/`. `es.ts` es el idioma de referencia y `en.ts` está tipado como `Messages`: si falta o sobra una clave, no compila. `t("vault.unlockTitle", { path })` con claves comprobadas por TypeScript e interpolación `{x}`.
+- **Idioma activo:** el que elija el usuario (selector en la barra de estado o con Ctrl+K, guardado entre sesiones) o, la primera vez, el del sistema; si no es uno soportado, inglés. `<html lang>` se actualiza. Cambiar de idioma no cierra sesiones: la UI se vuelve a pintar al momento.
+- **Rust no traduce:** los comandos devuelven un `code` estable (`vaultLocked`, `authRejected`, `needsPassword`…) y la UI lo convierte al idioma activo (`i18n/errors.ts`). El `message` en español queda como detalle técnico para errores genéricos (SSH, E/S). El fingerprint llega como datos (fabricante, modo, hostname) y la pestaña lo muestra traducido.
+- **Fuera de la UI:** las salidas del equipo nunca se traducen. Las notas de TermX en los logs de sesión y los mensajes del CLI de la PoC siguen en español (pendiente: idioma configurable para los logs).
+- **Añadir un idioma:** copiar `en.ts`, traducir, registrarlo en `LANGUAGES` de `i18n/index.tsx`.
+
 ## 2. Arquitectura del sistema
 
 ```text
@@ -110,6 +120,7 @@ termx/
 │   │           │   ├── vault/ · hostkey/ ✅ bóveda, diálogo TOFU, known_hosts
 │   │           │   ├── sftp/ · snippets/ · settings/
 │   │           │   └── ai/               # ← chunk lazy; no se descarga si IA = OFF
+│   │           ├── i18n/                 ✅ es (referencia) · en · errores por código
 │   │           ├── ipc/                  # bindings tipados (generados)
 │   │           └── stores/               # zustand, un store por feature
 │   └── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos

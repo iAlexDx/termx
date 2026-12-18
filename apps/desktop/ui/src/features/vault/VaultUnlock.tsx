@@ -1,10 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Modal, btn, btnPrimary, input } from "../../components/ui";
 import { asCmdError } from "../../ipc/error";
+import { useT } from "../../i18n";
+import { errorText } from "../../i18n/errors";
 import { vaultCreate, vaultStatus, vaultUnlock, type VaultStatus } from "../../ipc/vault";
 
 /** Desbloquea la bóveda o, la primera vez, la crea con una contraseña maestra. */
 export function VaultUnlock({ reason, onDone }: { reason?: string; onDone: (ok: boolean) => void }) {
+  const t = useT();
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [master, setMaster] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -23,7 +26,7 @@ export function VaultUnlock({ reason, onDone }: { reason?: string; onDone: (ok: 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (creating && master !== confirm) {
-      setError("Las contraseñas no coinciden");
+      setError(t("vault.mismatch"));
       return;
     }
     setBusy(true);
@@ -32,31 +35,31 @@ export function VaultUnlock({ reason, onDone }: { reason?: string; onDone: (ok: 
       await (creating ? vaultCreate(master) : vaultUnlock(master));
       onDone(true);
     } catch (err) {
-      setError(asCmdError(err).message);
+      setError(errorText(t, asCmdError(err)));
       setBusy(false);
     }
   };
 
   return (
-    <Modal title={creating ? "Crear bóveda" : "Desbloquear bóveda"} onClose={() => onDone(false)}>
+    <Modal title={creating ? t("vault.createTitle") : t("vault.unlockTitle")} onClose={() => onDone(false)}>
       <form onSubmit={submit} className="space-y-3">
         {reason && <p className="text-sm text-neutral-300">{reason}</p>}
         <p className="text-xs text-neutral-500">
           {creating
-            ? "La bóveda guarda contraseñas y llaves cifradas con AES-256-GCM. La contraseña maestra no se guarda en ningún sitio: si la olvidas, no hay forma de recuperar los secretos."
-            : `Bóveda local en ${status.path}`}
+            ? t("vault.createHelp")
+            : t("vault.location", { path: status.path })}
         </p>
-        <input className={input} type="password" autoFocus placeholder="contraseña maestra"
+        <input className={input} type="password" autoFocus placeholder={t("vault.master")}
           value={master} onChange={(e) => setMaster(e.target.value)} />
         {creating && (
-          <input className={input} type="password" placeholder="repite la contraseña maestra"
+          <input className={input} type="password" placeholder={t("vault.masterRepeat")}
             value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         )}
         {error && <p className="text-sm text-red-400">{error}</p>}
         <div className="flex justify-end gap-2">
-          <button type="button" className={btn} onClick={() => onDone(false)}>Cancelar</button>
+          <button type="button" className={btn} onClick={() => onDone(false)}>{t("common.cancel")}</button>
           <button type="submit" className={btnPrimary} disabled={busy || !master}>
-            {busy ? "Derivando clave…" : creating ? "Crear" : "Desbloquear"}
+            {busy ? t("vault.deriving") : creating ? t("vault.create") : t("vault.unlock")}
           </button>
         </div>
       </form>
