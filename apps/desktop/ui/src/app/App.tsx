@@ -26,7 +26,11 @@ import { MODE_ACCENT, VendorBadge, VendorMenu, fingerprintText, modeOf } from ".
 import { HighlightPanel } from "../features/highlight/HighlightPanel";
 import { MultiExecBar, type MultiExecSession } from "../features/multiexec/MultiExecBar";
 import type { AiStatus } from "../ipc/ai";
-import { ArrowLeftRight, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
+import { allows, licenseStatus, type LicenseStatus } from "../ipc/license";
+import { updateCheck, updateStatus, type UpdateInfo } from "../ipc/updates";
+import { LicensePanel, TIER_STYLE } from "../features/license/LicensePanel";
+import { ScriptsPanel } from "../features/scripts/ScriptsPanel";
+import { ArrowLeftRight, FileCode2, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { ThemeMenu } from "../features/theme/ThemeMenu";
 import { useTheme } from "../features/theme/ThemeProvider";
@@ -103,6 +107,11 @@ export function App() {
   const [copilotOpen, setCopilotOpen] = useState(false);
   /** Se incrementa para pedir al copiloto "explicar el último error" (0 = nada pendiente). */
   const [explainReq, setExplainReq] = useState(0);
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [licenseOpen, setLicenseOpen] = useState(false);
+  const [scriptsOpen, setScriptsOpen] = useState(false);
+  /** Actualización encontrada (al arrancar o a mano) y aún no instalada. */
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
 
   // Un aviso ya mostrado quedaría en el idioma anterior.
   useEffect(() => setNotice(null), [lang]);
@@ -123,6 +132,15 @@ export function App() {
     void check();
     return () => clearTimeout(timer);
   }, []);
+  // Licencia (local) y, si el usuario no lo apagó, una consulta de actualizaciones al arrancar.
+  useEffect(() => {
+    licenseStatus().then(setLicense).catch(() => {});
+    updateStatus().then((u) => {
+      if (u.configured && u.checkOnStart) updateCheck().then(setUpdate).catch(() => {});
+    }).catch(() => {});
+  }, []);
+  const canMultiExec = allows(license, "multiExec");
+
   const onAiStatus = (s: AiStatus) => { setAi(s); if (!s.enabled) { setCopilotOpen(false); setExplainReq(0); } };
   const toggleCopilot = () => {
     if (ai?.enabled) setCopilotOpen((o) => !o);
@@ -178,7 +196,7 @@ export function App() {
       key: p.key, sessionId: p.opened!.id, name: p.fingerprint?.hostname ?? p.name,
       fingerprint: p.fingerprint, forced: !!p.forcedVendor,
     }));
-  const mirrorIds = mirror && multiOpen
+  const mirrorIds = mirror && multiOpen && allows(license, "multiExec")
     ? liveSessions.filter((s) => multiTargets.includes(s.key)).map((s) => s.sessionId) : [];
   const mirrorTo = useRef(mirrorIds);
   mirrorTo.current = mirrorIds;
@@ -268,6 +286,8 @@ export function App() {
     { id: "highlight", label: tr("actions.highlight"), run: () => setHighlightOpen(true) },
     { id: "multiExec", label: tr("actions.multiExec"), hint: shortcutHint("multiExec"), run: () => setMultiOpen((o) => !o) },
     { id: "aiSettings", label: tr("actions.aiSettings"), run: () => setAiSettingsOpen(true) },
+    { id: "scripts", label: tr("actions.scripts"), run: () => setScriptsOpen((o) => !o) },
+    { id: "license", label: tr("actions.license"), run: () => setLicenseOpen(true) },
     ...(ai?.enabled ? [
       { id: "copilot", label: tr("actions.copilot"), hint: shortcutHint("copilot"), run: () => setCopilotOpen(true) },
       ...(live ? [{ id: "explainError", label: tr("actions.explainError"), run: explainError }] : []),
@@ -386,6 +406,11 @@ export function App() {
             ))}
           </main>
           {sftpOpen && <SftpPanel sessionId={sshId} notSsh={liveNotSsh} onClose={() => setSftpOpen(false)} />}
+          {scriptsOpen && (
+            <ScriptsPanel session={live && focusedPane ? { id: live.id, name: focusedPane.fingerprint?.hostname ?? focusedPane.name } : null}
+              allowed={allows(license, "scripting")} onUpgrade={() => setLicenseOpen(true)}
+              onClose={() => setScriptsOpen(false)} />
+          )}
           {copilotOpen && ai?.enabled && (
             <Suspense fallback={null}>
               <CopilotPanel model={ai.model} explainRequest={explainReq}
@@ -398,7 +423,8 @@ export function App() {
 
           {multiOpen && (
             <MultiExecBar sessions={liveSessions} targets={multiTargets.filter((k) => liveSessions.some((s) => s.key === k))}
-              onTargets={setMultiTargets} mirror={mirror} onMirror={setMirror} onNotice={setNotice}
+              onTargets={setMultiTargets} mirror={mirror && canMultiExec} onMirror={setMirror} onNotice={setNotice}
+              allowed={canMultiExec} onUpgrade={() => setLicenseOpen(true)}
               onClose={() => { setMultiOpen(false); setMirror(false); }} />
           )}
           <SnippetBar snippets={snippets} vendor={vendor} canSend={!!live} onSend={sendSnippet} onEdit={setEditingSnippet} />
@@ -418,6 +444,8 @@ export function App() {
                   {tr("ai.short")}
                 </button>
               )}
+              <button onClick={() => setScriptsOpen((o) => !o)} title={tr("actions.scripts")} aria-pressed={scriptsOpen}
+                data-testid="scripts-toggle" className={statusBtn(scriptsOpen)}><FileCode2 size={13} aria-hidden />{tr("scripts.short")}</button>
               <button onClick={() => setHighlightOpen(true)} title={tr("actions.highlight")}
                 className={statusBtn(false)}><Highlighter size={13} aria-hidden />{tr("highlight.short")}</button>
               <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
@@ -428,6 +456,15 @@ export function App() {
                 data-testid="theme-toggle" className={statusBtn(themeMenu)}>
                 <Palette size={13} aria-hidden />{tr(`theme.${theme}`)}
               </button>
+              {license && (
+                <button onClick={() => setLicenseOpen(true)} title={tr("actions.license")} data-testid="license-toggle"
+                  className="relative ml-1 rounded-md px-1.5 py-0.5 hover:bg-ink-800">
+                  <span className={`rounded px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${TIER_STYLE[license.tier]}`}>
+                    {tr(`license.tier.${license.tier}`)}
+                  </span>
+                  {update && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-brand-400" title={tr("updates.available", { version: update.version })} />}
+                </button>
+              )}
               <span className="ml-1.5 flex items-center gap-1 border-l border-ink-800 pl-2.5 text-ink-500">
                 <Languages size={13} aria-hidden />
                 <select aria-label={tr("app.language")} title={tr("app.language")} value={lang}
@@ -469,6 +506,10 @@ export function App() {
         ) : null;
       })()}
       {themeMenu && <ThemeMenu onClose={() => setThemeMenu(false)} />}
+      {licenseOpen && license && (
+        <LicensePanel status={license} onStatus={setLicense} update={update} onUpdate={setUpdate}
+          onClose={() => setLicenseOpen(false)} />
+      )}
       <HostKeyDialog />
     </DialogsProvider>
   );

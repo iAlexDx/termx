@@ -5,13 +5,17 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use termx_fingerprint::ManualHint;
 use termx_highlight::{HighlightConfig, RuleSet};
+use termx_license::{Feature, Gate, Verifier};
 use termx_profiles::ProfileStore;
 use termx_profiles::snippets::SnippetStore;
+use termx_scripting::ScriptRun;
 use termx_session::SessionHandle;
 use termx_sftp::SftpClient;
 use termx_ssh::forward::{Forward, ForwardSpec};
 use termx_ssh::known_hosts::{HostKeyDecision, KnownHosts};
 use termx_vault::Vault;
+
+use crate::commands::error::CmdError;
 use tokio::sync::{oneshot, watch};
 
 pub type SessionId = u32;
@@ -42,6 +46,15 @@ impl Paths {
     }
     pub fn highlight(&self) -> PathBuf {
         self.dir.join("highlight.json")
+    }
+    pub fn license(&self) -> PathBuf {
+        self.dir.join("license.key")
+    }
+    pub fn scripts(&self) -> PathBuf {
+        self.dir.join("scripts")
+    }
+    pub fn updates(&self) -> PathBuf {
+        self.dir.join("updates.json")
     }
     #[cfg(feature = "ai")]
     pub fn ai(&self) -> PathBuf {
@@ -132,6 +145,12 @@ pub struct AppState {
     /// IA local opcional. Apagada = un `RwLock` con `Disabled` y nada más.
     #[cfg(feature = "ai")]
     pub ai: crate::commands::ai::AiState,
+    /// Licencia y lo que permite ahora (cambia al activar o quitar).
+    pub license: RwLock<LicenseState>,
+    /// Scripts en ejecución.
+    scripts: ScriptRuns,
+    /// Ajustes del actualizador.
+    pub updates: Mutex<crate::commands::updates::UpdateSettings>,
     /// Transferencias SFTP en curso: id → bandera de cancelación.
     pub transfers: Mutex<HashMap<u32, Arc<AtomicBool>>>,
     next_transfer: AtomicU32,
@@ -162,7 +181,12 @@ impl AppState {
             HighlightConfig::default()
         });
         let (highlight_rules, _) = watch::channel(Arc::new(highlight.rule_set()));
+        let license = LicenseState::load(&paths.license());
+        let updates = crate::commands::updates::UpdateSettings::load(&paths.updates());
         Self {
+            license: RwLock::new(license),
+            scripts: ScriptRuns::default(),
+            updates: Mutex::new(updates),
             #[cfg(feature = "ai")]
             ai: crate::commands::ai::AiState::load(&paths.ai()),
             highlight: Mutex::new(highlight),
@@ -221,9 +245,96 @@ impl AppState {
         (id, flag)
     }
 
+    /// Error `needsLicense` si el nivel actual no incluye `feature`.
+    pub fn require(&self, feature: Feature) -> Result<(), CmdError> {
+        let allowed = self.license.read().is_ok_and(|l| l.gate.allows(feature));
+        if allowed {
+            Ok(())
+        } else {
+            Err(CmdError::new(
+                "needsLicense",
+                format!(
+                    "{feature:?} necesita una licencia {}",
+                    feature.min_tier().as_str()
+                ),
+            ))
+        }
+    }
+
+    pub fn add_script_run(&self, run: ScriptRun) -> u32 {
+        self.scripts.add(run)
+    }
+
+    pub fn cancel_script_run(&self, id: u32) {
+        self.scripts.cancel(id);
+    }
+
+    pub fn scripts_handle(&self) -> ScriptRuns {
+        self.scripts.clone()
+    }
+
     pub fn end_transfer(&self, id: u32) {
         if let Ok(mut t) = self.transfers.lock() {
             t.remove(&id);
+        }
+    }
+}
+
+/// Licencia instalada y verificador con las llaves públicas de esta compilación.
+pub struct LicenseState {
+    pub verifier: Verifier,
+    pub gate: Gate,
+    /// La licencia guardada no verificó: se muestra en Ajustes y la app sigue en Free.
+    pub load_error: Option<String>,
+}
+
+impl LicenseState {
+    fn load(path: &Path) -> Self {
+        let verifier = Verifier::embedded();
+        let (license, load_error) = match termx_license::load(path, &verifier) {
+            Ok(l) => (l, None),
+            Err(e) => {
+                tracing::error!(error = %e, "licencia guardada inválida: se sigue en Free");
+                (None, Some(e.to_string()))
+            }
+        };
+        let gate = Gate::new(license, termx_license::now(), termx_license::build_date());
+        Self {
+            verifier,
+            gate,
+            load_error,
+        }
+    }
+}
+
+/// Scripts en ejecución: id → ejecución (para cancelarla).
+#[derive(Default, Clone)]
+pub struct ScriptRuns {
+    next: Arc<AtomicU32>,
+    runs: Arc<Mutex<HashMap<u32, ScriptRun>>>,
+}
+
+impl ScriptRuns {
+    fn add(&self, run: ScriptRun) -> u32 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Ok(mut r) = self.runs.lock() {
+            r.retain(|_, run| !run.is_finished());
+            r.insert(id, run);
+        }
+        id
+    }
+
+    fn cancel(&self, id: u32) {
+        if let Ok(r) = self.runs.lock()
+            && let Some(run) = r.get(&id)
+        {
+            run.cancel();
+        }
+    }
+
+    pub fn remove(&self, id: u32) {
+        if let Ok(mut r) = self.runs.lock() {
+            r.remove(&id);
         }
     }
 }

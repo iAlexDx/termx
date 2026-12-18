@@ -1,6 +1,6 @@
 # TermX · Arquitectura, plan y prueba de concepto
 
-> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 112 tests en verde, incluidas sesiones SSH, Telnet y serie reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta; la Fase 2 añade bastiones encadenados, túneles L/R/D, SFTP, Telnet, puerto serie y snippets; la Fase 3 integra el fingerprinting en la interfaz (distintivo y color de pestaña), resalta la salida en tiempo real y añade Multi-Exec con advertencias; la Fase 4 añade la IA local opcional (interruptor maestro, detección de Ollama / LM Studio / llama.cpp, copiloto que inserta y nunca ejecuta) sin coste medible cuando está apagada.
+> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 131 tests en verde, incluidas sesiones SSH, Telnet y serie reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta; la Fase 2 añade bastiones encadenados, túneles L/R/D, SFTP, Telnet, puerto serie y snippets; la Fase 3 integra el fingerprinting en la interfaz (distintivo y color de pestaña), resalta la salida en tiempo real y añade Multi-Exec con advertencias; la Fase 4 añade la IA local opcional (interruptor maestro, detección de Ollama / LM Studio / llama.cpp, copiloto que inserta y nunca ejecuta) sin coste medible cuando está apagada; la Fase 5 la convierte en producto: licencias Free/Pro/Enterprise verificadas sin conexión, scripts Lua y Python, exportación portable de la bóveda, actualizaciones firmadas e instaladores firmados en los 3 SO (a falta de los certificados de Apple y Windows).
 
 ## 1. Validación del stack tecnológico
 
@@ -107,8 +107,8 @@ termx/
 │   │   │   ├── capabilities/     ✅ permisos por ventana (principio de mínimo privilegio)
 │   │   │   └── src/
 │   │   │       ├── main.rs · lib.rs      # builder, plugins, AppState
-│   │   │       ├── state.rs              ✅ sesiones, bóveda, perfiles, known_hosts, IA (solo con feature `ai`) · luego License
-│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key, tunnels, sftp, serial, snippets, highlight, multiexec, ai · luego settings
+│   │   │       ├── state.rs              ✅ sesiones, bóveda, perfiles, known_hosts, IA (solo con feature `ai`), licencia, scripts en curso
+│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key, tunnels, sftp, serial, snippets, highlight, multiexec, ai, license, scripts, updates
 │   │   │       └── ipc/                  # batcher + Channel<bytes>, tipos exportados a TS
 │   │   └── ui/                   ✅ Vite + React 19 + TypeScript + Tailwind 4
 │   │       └── src/
@@ -119,12 +119,13 @@ termx/
 │   │           │   ├── multiexec/        ✅ comando o teclado espejo a varias sesiones, con advertencias por fabricante/modo
 │   │           │   ├── fingerprint/ · highlight/ ✅ distintivo y menú de fabricante en la pestaña, panel de resaltado
 │   │           │   ├── vault/ · hostkey/ ✅ bóveda, diálogo TOFU, known_hosts
-│   │           │   ├── sftp/ · snippets/ · tunnels/ · serial/ ✅ · settings/
+│   │           │   ├── sftp/ · snippets/ · tunnels/ · serial/ ✅ · license/ ✅ licencia y actualizaciones · scripts/ ✅ editor y registro
 │   │           │   └── ai/               ✅ ajustes de IA y copiloto: chunks lazy, no se descargan si IA = OFF
 │   │           ├── i18n/                 ✅ es (referencia) · en · errores por código
 │   │           ├── ipc/                  # bindings tipados (generados)
 │   │           └── stores/               # zustand, un store por feature
-│   └── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos
+│   ├── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos
+│   └── termx-license-tool/       ✅ herramienta del emisor: keygen, issue, verify (no se distribuye)
 ├── crates/
 │   ├── termx-core/               ✅ tipos comunes a los transportes (TermEvent, Protocol)
 │   ├── termx-session/            ✅ sesión SSH/Telnet/serie + actor de fingerprinting + salida agrupada + resaltado + log con marcas de tiempo + control de flujo + avisos de Multi-Exec
@@ -137,15 +138,15 @@ termx/
 │   ├── termx-highlight/          ✅ reglas regex → ANSI (respeta colores del equipo, se desactiva en pantalla alternativa: vim, top), reglas propias
 │   ├── termx-risk/               ✅ riesgo de comandos con reglas locales (Multi-Exec y copiloto IA)
 │   ├── termx-logging/            # logs por sesión con timestamps y rotación
-│   ├── termx-scripting/          # Lua embebido (mlua) + Python externo vía JSON-RPC
-│   ├── termx-vault/              ✅ Argon2id + AES-256-GCM, zeroize · luego exportación portable
-│   ├── termx-license/            # licencias firmadas Ed25519, verificación offline, tiers
+│   ├── termx-scripting/          ✅ Lua 5.4 embebido y aislado (mlua) + Python externo por JSON-RPC, misma API (send/cmd/expect/wait/log/session)
+│   ├── termx-vault/              ✅ Argon2id + AES-256-GCM, zeroize, exportación portable cifrada (fusiona sin borrar)
+│   ├── termx-license/            ✅ licencias firmadas Ed25519, verificación offline, niveles y `Gate`
 │   ├── termx-testkit/            ✅ simulador de 9 equipos: SSH (bastión, túneles, SFTP), Telnet y consola serie · LLM simulado (Ollama + API OpenAI)
 │   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo, idioma, líneas insertables sin Enter
 │       └── src/providers/        ✅ ollama.rs · openai_compat.rs (LM Studio, llama.cpp)
 ├── samples/                      ✅ capturas de consola para `termx-poc replay` y tests · battery/: 99 capturas etiquetadas (criterio de la Fase 3)
 ├── docs/                         ✅ este documento · ADRs
-└── .github/workflows/          ✅ ci.yml (fmt, clippy, tests en 3 SO) · bundle.yml (instaladores de prueba)
+└── .github/workflows/          ✅ ci.yml (fmt, clippy, tests en 3 SO) · release.yml (instaladores firmados y latest.json en etiqueta; ensayo con firmas de prueba en main/PR)
 ```
 
 Por qué así: cada protocolo y cada capacidad es un crate independiente que se prueba sin UI. `apps/desktop` solo compone. Los *tiers* comerciales se aplican en dos niveles: features de Cargo para lo que no se distribuye en un binario y un `LicenseGate` en runtime para lo que se desbloquea con licencia.
@@ -161,10 +162,10 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 | **2 · Conectividad** | 5–6 sem | ✅ ProxyJump/bastion encadenado, ✅ port forwarding L/R/D, ✅ panel SFTP con drag & drop, ✅ Serial, ✅ Telnet, ✅ barra de snippets | ✅ Matriz con los 7 fabricantes en verde **en el simulador** (45/45); ⏳ falta repetirla con equipos reales |
 | **3 · Inteligencia pasiva** | 4–5 sem | ✅ Fingerprinting integrado (distintivo, color de pestaña, fabricante a mano), ✅ resaltado regex en tiempo real, ✅ Multi-Exec con advertencias (sesiones en modo config, fabricantes mezclados, sintaxis ajena, comandos peligrosos) | ✅ 99,0 % (98/99) sobre la batería de `samples/battery` **sintética**; ⏳ falta sumar capturas de equipos reales |
 | **4 · IA local opcional** | 4–6 sem | Interruptor maestro, detección de Ollama / LM Studio / llama.cpp, panel copiloto, "Insertar en terminal", explicar error, clasificación de riesgo | Con IA en OFF, 0 MB y 0 % CPU adicionales medidos |
-| **5 · V1.0 comercial** | 4–6 sem | Licencias Free/Pro/Enterprise, scripting Lua/Python, exportación portable de la bóveda, firma de código, instaladores, auto-updater | Instaladores firmados en los 3 SO y licencias verificadas offline |
+| **5 · V1.0 comercial** | 4–6 sem | ✅ Licencias Free/Pro/Enterprise, ✅ scripting Lua/Python, ✅ exportación portable de la bóveda, ✅ firma de código e instaladores en CI, ✅ auto-updater | ✅ Licencias verificadas offline; ⚠️ instaladores firmados en los 3 SO: el flujo está listo y probado con firmas de prueba, faltan los certificados de Apple y Windows (ver abajo) |
 | **V2** | continuo | Sincronización cifrada de extremo a extremo, equipos y bóvedas compartidas, SSO, grabación y auditoría de sesiones, adaptadores IA externos con sanitización obligatoria, reglas de fingerprint y resaltado compartibles | — |
 
-**Reparto sugerido por niveles:** Free = SSH, Telnet, Serial, SFTP, pestañas, bóveda local, fingerprinting. Pro = Multi-Exec, scripting, túneles guardados, logging avanzado, copiloto IA local. Enterprise = sincronización y bóvedas de equipo, políticas centralizadas, auditoría, SSO, proveedores IA corporativos.
+**Reparto por niveles (aplicado en la Fase 5):** Free = SSH, Telnet, Serial, SFTP, túneles, pestañas, bóveda local y su exportación, fingerprinting, resaltado, snippets. Pro = Multi-Exec (y teclado espejo), scripting, copiloto IA local. Enterprise = sincronización y bóvedas de equipo, políticas centralizadas, auditoría, SSO, proveedores IA corporativos.
 
 ### Estado de la Fase 0
 
@@ -172,7 +173,7 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 |---|---|
 | Workspace Cargo | ✅ 7 crates: `termx-ssh`, `termx-fingerprint`, `termx-ai`, `termx-session`, `termx-testkit`, `termx-poc`, `termx-desktop` |
 | CI en 3 SO | ✅ `.github/workflows/ci.yml`: `cargo fmt --check`, `clippy -D warnings`, tests y build sin IA en Ubuntu, Windows y macOS; la UI se tipa y compila en los tres |
-| Instaladores de prueba | ✅ `.github/workflows/bundle.yml` (manual o en push a `main`): `.deb`/`.AppImage`, `.msi`/`.exe` y `.dmg` **sin firmar**, como artefactos de Actions |
+| Instaladores de prueba | ✅ `.github/workflows/bundle.yml` (manual o en push a `main`): `.deb`/`.AppImage`, `.msi`/`.exe` y `.dmg` **sin firmar**, como artefactos de Actions. En la Fase 5 lo sustituye `release.yml` |
 | Esqueleto Tauri + xterm.js | ✅ `apps/desktop`: formulario de conexión rápida (password o llave, modo legacy), pestañas, xterm.js con WebGL y `fit`, título de pestaña con el fingerprint en vivo |
 | Salida sin JSON | ✅ La salida viaja por `ipc::Channel` como `InvokeResponseBody::Raw` (ArrayBuffer), agrupada en lotes de hasta 64 KiB |
 | Probado contra el simulador | ✅ App real en Linux (Xvfb) contra `termx-fake-device --persona cisco`: `enable` → `conf t` → error → `exit`; la pestaña pasa a `Cisco CiscoIos · modo Config · LAB-RT01` y muestra el cierre |
@@ -251,6 +252,21 @@ Corregido de paso: el fabricante MikroTik se serializaba como `mikro_tik` y la U
 | Simulador de LLM | ✅ `termx-testkit::llm` y el binario `termx-fake-llm`: habla la API de Ollama y la compatible con OpenAI en el mismo puerto, responde con reglas por fabricante e idioma, y `GET /__stats` cuenta las peticiones (así las pruebas comprueban que apagada no hay tráfico) |
 | Pruebas | ✅ 112 tests (`cargo test --workspace`): parseo y saneado de respuestas, prompts en los dos idiomas, Ollama, LM Studio y llama.cpp contra el simulador, detección, cero tareas al apagar, ajustes que sobreviven a un reinicio. E2E `phase4.mjs` contra la app real: 0 tráfico apagada → detectar → encender → explicar un error de Huawei → insertar sin ejecutar → aviso destructivo con doble confirmación → Cisco con sintaxis de Cisco → inglés → apagar y comprobar que no hay más tráfico |
 | Pendiente | ⏳ **Probar con modelos reales** (Ollama, LM Studio y `llama-server`): calidad de las respuestas por fabricante, tiempos con CPU y GPU, y qué modelos recomendar. ⏳ LM Studio y llama.cpp no tienen una API estándar para descargar el modelo al apagar: TermX suelta sus conexiones pero el modelo sigue cargado en esos motores. ⏳ Respuesta en streaming y cancelación real (ahora «Cancelar» descarta la respuesta, pero el motor termina de generarla). ⏳ Medir el criterio en Windows y macOS |
+
+### Estado de la Fase 5
+
+| Punto | Estado |
+|---|---|
+| Licencias | ✅ `termx-license`: texto `TERMX1.<JSON>.<firma Ed25519>` con titular, nivel, puestos, caducidad, «actualizaciones hasta» y complementos. La app solo lleva **llaves públicas**, fijadas al compilar (`TERMX_LICENSE_PUBKEYS`, varias para poder rotar); sin ellas, la de desarrollo. Verificación local, sin servidor de activación ni telemetría. Caducada o no cubierta = la app sigue en **Free**: nunca se bloquean sesiones ni bóveda. Una licencia alterada o de otro emisor se rechaza (`licenseSignature`). Se guarda en `license.key` tal cual y se aplica al momento, sin reiniciar |
+| Niveles en la app | ✅ `AppState::require(Feature)` en Rust: Multi-Exec (también el teclado espejo), copiloto IA (encender, preguntar y el encendido al arrancar) y scripts devuelven `needsLicense` en Free. La UI muestra la función con un aviso «es de TermX Pro» y un botón a la licencia, en lugar de esconderla. Distintivo del nivel en la barra de estado |
+| Herramienta del emisor | ✅ `termx-license keygen / issue / verify` (`apps/termx-license-tool`, no se distribuye). Guía en [docs/RELEASE.md](RELEASE.md) |
+| Scripts | ✅ `termx-scripting`: **Lua 5.4** embebido (mlua, compilado dentro) sin `io`/`os`/`package`/`debug`, con tope de memoria (64 MiB) y cancelable en cualquier instrucción; **Python** del sistema (`python3`, `python` o `py -3`) con un módulo `termx` que habla JSON-RPC por stdin/stdout (`print` va al panel, no al equipo); cancelar mata el proceso. Misma API: `send`, `cmd`, `expect`, `wait`, `log`, `session`. `cmd` envía el comando, **pasa la paginación** (`--More--`, `---- More ----`, `---(more)---`, MikroTik) y devuelve la salida sin eco ni prompt. Regex del crate `regex` en los dos lenguajes (sin retroceso). La salida llega por una suscripción nueva de `SessionHandle::subscribe_output` (`broadcast`, sin coste si nadie escucha). Panel lateral con editor, ejemplos (`interfaces-caidas.lua`, `version.py`), ejecución contra la pestaña enfocada, registro y «Detener». Los scripts viven en `scripts/` del directorio de datos |
+| Exportación de la bóveda | ✅ Archivo `.termx-vault` cifrado con una contraseña propia (Argon2id + AES-256-GCM, cabecera autenticada con fecha y número). En claro solo van la fecha y cuántas credenciales hay. Importar **fusiona**: añade las nuevas, gana la modificada más tarde, no duplica ni borra. Argon2id corre fuera del lock de la bóveda. Es Free |
+| Actualizaciones | ✅ `tauri-plugin-updater` (con TLS del sistema): llave pública y dirección fijadas al compilar (`TERMX_UPDATER_PUBKEY`, `TERMX_UPDATER_ENDPOINT`). Sin llave, la app dice «sin actualizaciones automáticas» y no se conecta a nada. Con llave: consulta al arrancar (se puede apagar), muestra versión, fecha y notas, avisa si la licencia no cubre la versión nueva, descarga con progreso, **comprueba la firma** e instala; luego «Reiniciar». En depuración, las mismas variables en tiempo de ejecución apuntan a un servidor local (E2E) |
+| Instaladores firmados | ✅ `release.yml` sustituye a `bundle.yml`. En etiqueta `vX.Y.Z`: exige llaves y certificados (si falta uno, falla), firma Authenticode con sello de tiempo, Developer ID + notarización + binario universal en macOS, paquetes del actualizador firmados, y crea un **borrador** de Release con `latest.json` y `SHA256SUMS`. En `main`, PR de empaquetado o a mano: **ensayo** con firma ad-hoc, certificado autofirmado y llave efímera, y `scripts/verify-bundle.mjs` comprueba cada firma. ⏳ **Faltan los certificados reales** (Apple Developer Program y un certificado de firma de código de Windows o Azure Trusted Signing): sin ellos el criterio «instaladores firmados en los 3 SO» no se puede cerrar |
+| Corregido de paso | ✅ El actualizador con `rustls` activaba en todo el workspace un `reqwest` sin proveedor criptográfico y el cliente HTTP de la IA local entraba en pánico al crearse; se usa TLS del sistema (`native-tls`). ✅ El simulador pagina `show version` (Cisco) y `display version` (Huawei) |
+| Pruebas | ✅ 131 tests (`cargo test --workspace`): firma, alteración, rotación, caducidad inclusiva, «actualizaciones hasta», complementos; Lua aislado (sin `io`/`os`/`require`, sin memoria infinita), cancelar bucles y esperas, Python con la misma API, excepciones y cancelación; **scripts contra sesiones SSH reales** del simulador (paginación de Cisco y Huawei, modo configuración, Junos); exportación cifrada sin texto en claro, contraseña incorrecta, cabecera alterada, fusión. E2E `phase5.mjs` contra la app real: Free con avisos Pro → licencia alterada rechazada → licencia Pro activada en caliente → actualización 0.2.0 encontrada y avisada como no cubierta → script Lua y Python contra Cisco → detener → Multi-Exec habilitado → exportar e importar la bóveda → inglés. `phase3.mjs` y `phase4.mjs` instalan una licencia Pro de desarrollo y siguen pasando |
+| Pendiente | ⏳ Certificados de Apple y Windows y primera publicación real. ⏳ Si el repositorio sigue privado, un sitio público para `latest.json` y los instaladores. ⏳ Probar el ensayo de `release.yml` en los 3 SO (se ejecuta en el PR). ⏳ Instalar una actualización de punta a punta (en las E2E solo se consulta). ⏳ Snippets y scripts hacia los destinos de Multi-Exec |
 
 ## 5. Prueba de concepto
 

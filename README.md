@@ -22,12 +22,17 @@ de estado; la primera vez usa el del sistema). Para añadir uno, ver `apps/deskt
 Fase 2: SSH, Telnet y puerto serie; bastiones encadenados (ProxyJump), túneles `-L`/`-R`/`-D` (SOCKS5)
 guardados en el perfil o abiertos en caliente, panel SFTP (soltar archivos para subir, arrastrar para mover)
 y barra de snippets filtrada por fabricante.
-Los instaladores de prueba para los 3 SO salen de Actions → **Instaladores de prueba**.
+Fase 5: licencias Free/Pro/Enterprise verificadas sin conexión (Multi-Exec, scripts y copiloto IA
+son Pro), scripts Lua y Python contra la pestaña (`termx.cmd("show version")` pasa la paginación),
+exportación portable de la bóveda y actualizaciones firmadas. Los instaladores salen de Actions →
+**Instaladores y publicación** (ensayo en cada push a main; firmados al etiquetar `vX.Y.Z`, ver
+[docs/RELEASE.md](docs/RELEASE.md)). Licencia Pro de desarrollo para probar:
+`cargo run -p termx-license-tool -- issue --dev --licensee "Mi laboratorio" --tier pro`.
 
 ## Prueba de concepto
 
 ```bash
-cargo test --workspace                     # 89 tests (SSH, Telnet y serie reales contra un simulador)
+cargo test --workspace                     # 131 tests (SSH, Telnet y serie reales contra un simulador)
 
 # Simulador de equipos (acepta cualquier contraseña, solo 127.0.0.1)
 cargo run --bin termx-fake-device -- --persona huawei --port 2222
@@ -55,5 +60,8 @@ cargo build -p termx-poc --no-default-features
 | `crates/termx-vault` | Bóveda local: Argon2id + AES-256-GCM para contraseñas y llaves |
 | `crates/termx-profiles` | Árbol de sesiones guardadas con herencia por carpetas y búsqueda |
 | `crates/termx-testkit` | Simulador SSH de equipos (Cisco, Huawei, Comware, Juniper, MikroTik, Linux) |
+| `crates/termx-license` | Licencias Ed25519 verificadas sin conexión, niveles y funciones |
+| `crates/termx-scripting` | Scripts Lua (embebido, aislado) y Python (JSON-RPC) contra una sesión |
 | `apps/termx-poc` | CLI de la PoC |
+| `apps/termx-license-tool` | Herramienta del emisor de licencias (`keygen`, `issue`, `verify`) |
 | `apps/desktop` | App Tauri v2: React + Tailwind + xterm.js; comandos IPC de sesión, bóveda, perfiles y known_hosts |

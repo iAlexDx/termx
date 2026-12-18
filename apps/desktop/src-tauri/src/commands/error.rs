@@ -48,6 +48,7 @@ impl From<termx_vault::VaultError> for CmdError {
             E::NotFound(_) => "vaultMissing",
             E::NoSuchCredential(_) => "credentialMissing",
             E::EmptyPassword => "invalid",
+            E::NotAnExport => "notAnExport",
             _ => "vault",
         };
         Self::new(code, e.to_string())

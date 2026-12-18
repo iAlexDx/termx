@@ -46,6 +46,8 @@ pub async fn multi_exec_send(
     ids: Vec<SessionId>,
     data: String,
 ) -> Result<Vec<SendResult>, CmdError> {
+    // Multi-Exec es Pro (incluido el teclado espejo, que también pasa por aquí).
+    state.require(termx_license::Feature::MultiExec)?;
     let sessions = state.get_many(&ids);
     let bytes = bytes::Bytes::from(data.into_bytes());
     let mut writes = tokio::task::JoinSet::new();

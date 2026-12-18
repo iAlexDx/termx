@@ -30,6 +30,9 @@ interface Props {
   onMirror: (on: boolean) => void;
   onNotice: (text: string) => void;
   onClose: () => void;
+  /** La licencia incluye Multi-Exec. Sin ella la barra se ve, pero no envía. */
+  allowed: boolean;
+  onUpgrade: () => void;
 }
 
 export function warningText(t: Translate, w: Warning, nameOf: (id: SessionId) => string): string {
@@ -50,7 +53,7 @@ const severe = (w: Warning) => w.code === "destructive" || w.code === "syntaxMis
 const payloadOf = (command: string) =>
   command.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n").map((l) => `${l}\r`).join("");
 
-export function MultiExecBar({ sessions, targets, onTargets, mirror, onMirror, onNotice, onClose }: Props) {
+export function MultiExecBar({ sessions, targets, onTargets, mirror, onMirror, onNotice, onClose, allowed, onUpgrade }: Props) {
   const t = useT();
   const dialogs = useDialogs();
   const [command, setCommand] = useState("");
@@ -111,6 +114,12 @@ export function MultiExecBar({ sessions, targets, onTargets, mirror, onMirror, o
   const warnings = assessment?.warnings ?? [];
   return (
     <div className="border-t border-ink-800/80 bg-ink-900 px-3 py-2 text-xs" data-testid="multiexec-bar" aria-label={t("multiexec.title")}>
+      {!allowed && (
+        <div className="mb-1.5 flex items-center gap-2 rounded-md border border-brand-500/30 bg-brand-500/5 px-2 py-1" data-testid="needs-pro">
+          <span className="text-ink-200">{t("license.needsPro", { feature: t("license.feature.multiExec") })}</span>
+          <button className="ml-auto text-brand-300 hover:underline" onClick={onUpgrade}>{t("license.seePlans")}</button>
+        </div>
+      )}
       <div className="mb-1 flex flex-wrap items-center gap-1">
         <span className="mr-1 font-semibold text-brand-300">{t("multiexec.title")}</span>
         <span className="text-ink-500">{t("multiexec.targets")}:</span>
@@ -127,7 +136,7 @@ export function MultiExecBar({ sessions, targets, onTargets, mirror, onMirror, o
         <button className="px-1 text-ink-400 hover:text-ink-100" onClick={() => onTargets([])}>{t("multiexec.none")}</button>
         <span className="flex-1" />
         <label className="flex items-center gap-1 text-ink-300" title={t("multiexec.mirrorTip")}>
-          <input type="checkbox" checked={mirror} onChange={(e) => onMirror(e.target.checked)} data-testid="mx-mirror" />
+          <input type="checkbox" checked={mirror} disabled={!allowed} onChange={(e) => onMirror(e.target.checked)} data-testid="mx-mirror" />
           {t("multiexec.mirror")}
         </label>
         <button onClick={onClose} aria-label={t("multiexec.close")} className="ml-2 grid h-6 w-6 place-items-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100"><X size={15} aria-hidden /></button>
@@ -138,7 +147,7 @@ export function MultiExecBar({ sessions, targets, onTargets, mirror, onMirror, o
             onChange={(e) => setCommand(e.target.value)} onKeyDown={onKey} spellCheck={false}
             placeholder={t("multiexec.placeholder", { n: ids.length })} data-testid="mx-command"
             className="min-w-0 flex-1 resize-none rounded-md border border-ink-700 bg-ink-950 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500" />
-          <button className={`${btnPrimary} py-1 text-xs`} disabled={!command.trim() || !ids.length} onClick={() => void send()}>
+          <button className={`${btnPrimary} py-1 text-xs`} disabled={!allowed || !command.trim() || !ids.length} onClick={() => void send()}>
             {t("multiexec.send")}
           </button>
         </div>

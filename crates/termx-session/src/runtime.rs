@@ -12,7 +12,7 @@ use termx_ssh::{PtyWriter, SshConfig, SshConnection, SshError};
 use termx_telnet::{TelnetCloser, TelnetConfig, TelnetError, TelnetWriter};
 
 use termx_highlight::{Highlighter, RuleSet};
-use tokio::sync::{Notify, oneshot, watch};
+use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::fingerprint::{FingerprintHandle, status_line};
@@ -27,6 +27,9 @@ pub const MAX_BATCH_BYTES: usize = 64 * 1024;
 /// bajar de `LOW_WATERMARK`. El servidor SSH frena por la ventana del canal.
 pub const HIGH_WATERMARK: usize = 2 * 1024 * 1024;
 pub const LOW_WATERMARK: usize = 512 * 1024;
+
+/// Fragmentos que un suscriptor de la salida (un script) puede tener sin leer antes de perderlos.
+const OUTPUT_TAP_CAPACITY: usize = 4096;
 
 /// Destino de la salida de una sesión. Se llama siempre desde la tarea de la
 /// sesión, nunca desde la UI, así que las implementaciones no deben bloquear.
@@ -162,6 +165,9 @@ pub struct SessionHandle {
     writer: Writer,
     fingerprint: FingerprintHandle,
     flow: Arc<Flow>,
+    /// Copia de la salida cruda para quien la pida (scripts). Débil: al terminar el bucle de
+    /// salida los suscriptores reciben `Closed`.
+    output: broadcast::WeakSender<Bytes>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -333,6 +339,8 @@ pub async fn open_target(
 
     let (stop_tx, stop_rx) = oneshot::channel();
     let flow = Arc::new(Flow::default());
+    let (output, _) = broadcast::channel(OUTPUT_TAP_CAPACITY);
+    let output_weak = output.downgrade();
     let task = tokio::spawn(output_loop(
         closer,
         events,
@@ -340,6 +348,7 @@ pub async fn open_target(
             fp: fingerprint.clone(),
             logger,
             flow: opts.flow_control.then(|| flow.clone()),
+            output,
         },
         opts.highlight,
         sink,
@@ -353,6 +362,7 @@ pub async fn open_target(
         writer,
         fingerprint,
         flow,
+        output: output_weak,
         stop: Mutex::new(Some(stop_tx)),
         task: Mutex::new(Some(task)),
     })
@@ -363,6 +373,8 @@ struct Taps {
     fp: FingerprintHandle,
     logger: Option<SessionLogger>,
     flow: Option<Arc<Flow>>,
+    /// Sin suscriptores no cuesta nada más que comprobar un contador.
+    output: broadcast::Sender<Bytes>,
 }
 
 impl Taps {
@@ -371,6 +383,9 @@ impl Taps {
         self.fp.observe(&chunk);
         if let Some(l) = &self.logger {
             l.record(&chunk);
+        }
+        if self.output.receiver_count() > 0 {
+            let _ = self.output.send(chunk);
         }
     }
 }
@@ -580,6 +595,15 @@ impl SessionHandle {
 
     pub fn fingerprint(&self) -> Fingerprint {
         self.fingerprint.current()
+    }
+
+    /// Salida cruda (sin resaltado de TermX) desde este momento. Si la sesión ya terminó,
+    /// el receptor devuelve `Closed` al primer `recv`.
+    pub fn subscribe_output(&self) -> broadcast::Receiver<Bytes> {
+        match self.output.upgrade() {
+            Some(tx) => tx.subscribe(),
+            None => broadcast::channel(1).1,
+        }
     }
 
     pub async fn set_manual_hint(&self, hint: Option<ManualHint>) {

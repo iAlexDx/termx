@@ -120,6 +120,8 @@ struct Device {
     last_cr: bool,
     /// Dentro de `pager` (pantalla alternativa, como `less` o `top`).
     pager: bool,
+    /// Resto de una salida paginada (`--More--`): sale con la siguiente tecla.
+    more: Option<String>,
 }
 
 /// Resultado de procesar bytes del teclado.
@@ -136,6 +138,7 @@ impl Device {
             line: String::new(),
             last_cr: false,
             pager: false,
+            more: None,
         }
     }
 
@@ -167,6 +170,13 @@ impl Device {
     fn feed(&mut self, data: &[u8]) -> Fed {
         let mut out = String::new();
         for &b in data {
+            // Paginador: cualquier tecla muestra el resto (como el espacio en IOS/VRP).
+            if let Some(rest) = self.more.take() {
+                out.push_str("\r                    \r");
+                out.push_str(&rest);
+                out.push_str(&self.prompt());
+                continue;
+            }
             let was_cr = std::mem::replace(&mut self.last_cr, b == b'\r');
             match b {
                 b'\n' if was_cr => {}
@@ -178,7 +188,9 @@ impl Device {
                     if close {
                         return Fed { out, close: true };
                     }
-                    out.push_str(&self.prompt());
+                    if self.more.is_none() {
+                        out.push_str(&self.prompt());
+                    }
                 }
                 0x7f | 0x08 => {
                     if self.line.pop().is_some() {
@@ -232,6 +244,10 @@ impl Device {
             );
         }
         let p = self.persona;
+        if let Some((page, rest, marker)) = paged_version(p, cmd) {
+            self.more = Some(rest);
+            return (format!("{page}{marker}"), false);
+        }
         if let Some(table) = interface_table(p, cmd) {
             return (table, false);
         }
@@ -282,6 +298,40 @@ impl Device {
         };
         (err, false)
     }
+}
+
+/// `show version` / `display version` en dos páginas, con el paginador de cada fabricante.
+fn paged_version(p: Persona, cmd: &str) -> Option<(String, String, &'static str)> {
+    let (page, rest, marker): (&[&str], &[&str], _) = match (p, cmd) {
+        (Persona::Cisco, "show version" | "sh ver") => (
+            &[
+                "Cisco IOS XE Software, Version 17.09.04a",
+                "Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE)",
+                "ROM: IOS-XE ROMMON",
+            ],
+            &[
+                "LAB-RT01 uptime is 12 weeks, 3 days, 4 hours, 7 minutes",
+                "System image file is \"bootflash:packages.conf\"",
+                "cisco C9300-48P (X86) processor with 1419044K/6147K bytes of memory.",
+                "Processor board ID FOC2236X0AB",
+            ],
+            " --More-- ",
+        ),
+        (Persona::Huawei, "display version" | "dis ver") => (
+            &[
+                "Huawei Versatile Routing Platform Software",
+                "VRP (R) software, Version 8.220 (NE40E V800R022C00SPC500)",
+            ],
+            &[
+                "Copyright (C) 2012-2026 Huawei Technologies Co., Ltd.",
+                "HUAWEI NE40E-X8A uptime is 35 days, 2 hours, 51 minutes",
+            ],
+            "  ---- More ----",
+        ),
+        _ => return None,
+    };
+    let lines = |l: &[&str]| l.iter().map(|r| format!("{r}\r\n")).collect::<String>();
+    Some((lines(page), lines(rest), marker))
 }
 
 /// Salida de ejemplo de los comandos de interfaces de cada fabricante (para el resaltado).
