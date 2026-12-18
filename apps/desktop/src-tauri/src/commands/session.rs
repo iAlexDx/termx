@@ -87,7 +87,7 @@ pub struct OpenedSession {
     /// Túneles del perfil ya abiertos.
     pub tunnels: Vec<TunnelInfo>,
     /// Túneles del perfil que no se pudieron abrir (la sesión sigue).
-    pub tunnel_errors: Vec<String>,
+    pub tunnel_errors: Vec<super::tunnels::TunnelError>,
 }
 
 /// Lleva la salida a la UI: bytes crudos (ArrayBuffer en JS) y eventos en JSON.

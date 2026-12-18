@@ -11,20 +11,24 @@ import { SessionTree, type EditRequest } from "../features/profiles/SessionTree"
 import { ConnectForm } from "../features/sessions/ConnectForm";
 import { TerminalPane, type PaneState } from "../features/terminal/TerminalPane";
 import { VaultPanel } from "../features/vault/VaultPanel";
+import { SftpPanel } from "../features/sftp/SftpPanel";
+import { TunnelsPanel } from "../features/tunnels/TunnelsPanel";
+import { SnippetBar, SnippetEditor } from "../features/snippets/SnippetBar";
+import { appliesTo, payload, snippetsList, type Snippet } from "../ipc/snippets";
 import { matchShortcut, shortcutHint, type Shortcut } from "./shortcuts";
 import { LANGUAGES, useI18n, type Lang, type Translate } from "../i18n";
 import { errorText } from "../i18n/errors";
-import type { Fingerprint, OpenedSession } from "../ipc/session";
+import { VENDOR_NAMES } from "./vendors";
+import { writeSession, type Fingerprint, type OpenedSession } from "../ipc/session";
 
-const VENDOR_NAMES: Record<string, string> = {
-  linux: "Linux", cisco: "Cisco", huawei: "Huawei", hp_comware: "HPE Comware", hp_aruba: "HPE Aruba",
-  juniper: "Juniper", nokia: "Nokia", mikrotik: "MikroTik", fortinet: "Fortinet",
-};
 
-/** Barra de estado: banner, huella de la llave del host y archivo de log. */
-function openedText(tr: Translate, o: OpenedSession): string {
+/** Barra de estado: banner, huella de la llave del host, bastiones, túneles y log. */
+function openedText(tr: Translate, o: OpenedSession, tunnels = o.tunnels.length): string {
   const log = o.logPath ? tr("terminal.logInfo", { path: o.logPath }) : "";
-  return tr("terminal.hostKeyInfo", { banner: o.banner, fp: o.hostFingerprint ?? "?" }) + log;
+  const head = o.hostFingerprint ? tr("terminal.hostKeyInfo", { banner: o.banner, fp: o.hostFingerprint }) : o.banner;
+  const jumps = o.jumps > 0 ? tr("terminal.viaJumps", { n: o.jumps }) : "";
+  const tun = tunnels > 0 ? tr("terminal.tunnelsOpen", { n: tunnels }) : "";
+  return head + jumps + tun + log;
 }
 
 /** `Cisco · modo config · R1 · 95%` en el idioma activo. */
@@ -46,6 +50,8 @@ interface Pane extends PaneState {
   autoReconnect: boolean;
   /** Cambiarlo vuelve a montar el panel = reconexión limpia con terminal nuevo. */
   epoch: number;
+  /** Túneles abiertos ahora (cambia desde el panel de túneles). */
+  tunnelCount?: number;
 }
 
 interface Tab {
@@ -68,10 +74,15 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sftpOpen, setSftpOpen] = useState(false);
+  const [tunnelsOpen, setTunnelsOpen] = useState(false);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  /** `undefined` = editor cerrado; `null` = snippet nuevo. */
+  const [editingSnippet, setEditingSnippet] = useState<Snippet | null | undefined>(undefined);
 
   const refreshNodes = useCallback(() => { profilesList().then(setNodes).catch(() => {}); }, []);
   const refreshVault = useCallback(() => { vaultStatus().then((s) => setUnlocked(s.unlocked)).catch(() => {}); }, []);
-  useEffect(() => { refreshNodes(); refreshVault(); }, [refreshNodes, refreshVault]);
+  useEffect(() => { refreshNodes(); refreshVault(); snippetsList().then(setSnippets).catch(() => {}); }, [refreshNodes, refreshVault]);
 
   const updatePane = useCallback((tabKey: number, paneKey: number, patch: Partial<Pane>) =>
     setTabs((ts) => ts.map((t) => t.key !== tabKey ? t
@@ -98,6 +109,17 @@ export function App() {
 
   const activeTab = tabs.find((t) => t.key === active) ?? null;
   const focusedPane = activeTab?.panes.find((p) => p.key === activeTab.focus) ?? null;
+  // Sesión conectada del panel enfocado (SFTP, túneles y snippets actúan sobre ella).
+  const live = focusedPane?.opened && !focusedPane.closed && !focusedPane.connecting ? focusedPane.opened : null;
+  const sshId = live?.protocol === "ssh" ? live.id : null;
+  const liveNotSsh = !!live && live.protocol !== "ssh";
+  const vendor = live ? focusedPane?.fingerprint?.vendor : undefined;
+  const sendSnippet = (s: Snippet) => {
+    if (!live) { setNotice(tr("snippets.noSession")); return; }
+    void writeSession(live.id, payload(s));
+  };
+  const paneStatus = (p: Pane | null) =>
+    p?.closed ?? (p?.opened ? openedText(tr, p.opened, p.tunnelCount ?? p.opened.tunnels.length) : tr("app.noActiveSession"));
 
   const closePane = (tabKey: number, paneKey: number) => {
     setTabs((ts) => {
@@ -168,6 +190,11 @@ export function App() {
     { id: "newSession", label: tr("actions.newSaved"), run: () => setEditing({ mode: "new", kind: "session", parent: null }) },
     { id: "newFolder", label: tr("actions.newFolder"), run: () => setEditing({ mode: "new", kind: "folder", parent: null }) },
     { id: "vault", label: tr("actions.vault"), run: () => setVaultOpen(true) },
+    { id: "sftp", label: tr("actions.sftp"), run: () => setSftpOpen((o) => !o) },
+    { id: "tunnels", label: tr("actions.tunnels"), run: () => setTunnelsOpen(true) },
+    { id: "snippets", label: tr("actions.snippets"), run: () => setEditingSnippet(null) },
+    ...(live ? snippets.filter((s) => appliesTo(s, vendor)).map((s) => (
+      { id: `snippet-${s.id}`, label: tr("actions.snippet", { name: s.name }), run: () => sendSnippet(s) })) : []),
     ...(focusedPane ? [
       { id: "splitR", label: tr("actions.splitRight"), hint: shortcutHint("splitRight"), run: () => split("row") },
       { id: "splitD", label: tr("actions.splitDown"), hint: shortcutHint("splitDown"), run: () => split("col") },
@@ -208,7 +235,7 @@ export function App() {
                 <div key={t.key}
                   className={`flex shrink-0 items-center gap-2 rounded-t border-t-2 px-3 py-1.5 ${active === t.key ? "bg-neutral-950" : "text-neutral-400"}`}
                   style={{ borderTopColor: p.color ?? "transparent" }}>
-                  <button onClick={() => setActive(t.key)} title={p.closed ?? (p.opened ? openedText(tr, p.opened) : p.name)}
+                  <button onClick={() => setActive(t.key)} title={p.closed ?? (p.opened ? openedText(tr, p.opened, p.tunnelCount) : p.name)}
                     className={`max-w-xs truncate ${p.closed ? "line-through opacity-70" : ""}`}>
                     {p.connecting && <span className="mr-1 animate-pulse text-sky-400">●</span>}
                     {tabTitle(t)}{t.panes.length > 1 ? ` (${t.panes.length})` : ""}
@@ -222,8 +249,9 @@ export function App() {
               className={`px-3 py-1.5 ${active === null ? "text-sky-400" : "text-neutral-400"}`}>+</button>
           </nav>
 
-          <main className="relative min-h-0 flex-1">
-            {active === null && <ConnectForm onConnect={(target, title) => openTab(newPane(target, title))} />}
+          <div className="flex min-h-0 flex-1">
+          <main className="relative min-h-0 min-w-0 flex-1">
+            {active === null && <ConnectForm nodes={nodes} onConnect={(target, title) => openTab(newPane(target, title))} />}
             {tabs.map((t) => (
               <div key={t.key} className={`h-full w-full gap-px bg-neutral-800 ${active === t.key ? "flex" : "hidden"} ${t.dir === "row" ? "flex-row" : "flex-col"}`}>
                 {t.panes.map((p) => (
@@ -236,11 +264,19 @@ export function App() {
               </div>
             ))}
           </main>
+          {sftpOpen && <SftpPanel sessionId={sshId} notSsh={liveNotSsh} onClose={() => setSftpOpen(false)} />}
+          </div>
+
+          <SnippetBar snippets={snippets} vendor={vendor} canSend={!!live} onSend={sendSnippet} onEdit={setEditingSnippet} />
 
           <footer className="flex items-center justify-between gap-4 border-t border-neutral-800 bg-neutral-900 px-3 py-1 text-xs text-neutral-500">
-            <span className="truncate">{notice ?? focusedPane?.closed ?? (focusedPane?.opened ? openedText(tr, focusedPane.opened) : tr("app.noActiveSession"))}</span>
+            <span className="truncate" data-testid="status">{notice ?? paneStatus(focusedPane)}</span>
             <span className="flex shrink-0 items-center gap-3">
               {notice && <button onClick={() => setNotice(null)} className="hover:text-neutral-200">×</button>}
+              <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
+                className="hover:text-neutral-200">{tr("tunnels.title")}</button>
+              <button onClick={() => setSftpOpen((o) => !o)} title={tr("actions.sftp")} aria-pressed={sftpOpen}
+                className={sftpOpen ? "text-sky-400" : "hover:text-neutral-200"}>{tr("sftp.title")}</button>
               <select aria-label={tr("app.language")} title={tr("app.language")} value={lang}
                 onChange={(e) => setLang(e.target.value as Lang)}
                 className="rounded border border-neutral-800 py-0.5 pl-1 text-xs">
@@ -257,6 +293,14 @@ export function App() {
       )}
       {vaultOpen && <VaultPanel onClose={() => setVaultOpen(false)} onChanged={refreshVault} />}
       {palette && <CommandPalette actions={actions} onConnect={connectProfile} onClose={() => setPalette(false)} />}
+      {tunnelsOpen && (
+        <TunnelsPanel sessionId={sshId} notSsh={liveNotSsh} onClose={() => setTunnelsOpen(false)}
+          onCount={(n) => { if (activeTab && focusedPane) updatePane(activeTab.key, focusedPane.key, { tunnelCount: n }); }} />
+      )}
+      {editingSnippet !== undefined && (
+        <SnippetEditor snippet={editingSnippet} onClose={() => setEditingSnippet(undefined)}
+          onSaved={(all) => { setSnippets(all); setEditingSnippet(undefined); }} />
+      )}
       <HostKeyDialog />
     </DialogsProvider>
   );

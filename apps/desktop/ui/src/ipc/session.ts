@@ -7,8 +7,25 @@ export type Auth =
   | { kind: "password"; password: string }
   | { kind: "key"; path: string; passphrase?: string };
 
+import type { Protocol, SerialSettings } from "./profiles";
+import type { TunnelInfo } from "./tunnels";
+import type { CmdError } from "./error";
+
 export type Target =
-  | { kind: "quick"; host: string; port: number; user: string; auth: Auth; legacy: boolean; log: boolean }
+  | {
+      kind: "quick";
+      protocol?: Protocol;
+      host: string;
+      port: number;
+      user: string;
+      /** SSH: obligatoria. Telnet: opcional (login automático). Serie: no aplica. */
+      auth?: Auth;
+      legacy: boolean;
+      log: boolean;
+      /** Sesión guardada usada como bastión (ProxyJump). */
+      jumpId?: string;
+      serial?: SerialSettings;
+    }
   | { kind: "profile"; id: string; username?: string; password?: string };
 
 export interface Fingerprint {
@@ -27,7 +44,13 @@ export type SessionEvent =
 
 export interface OpenedSession {
   id: SessionId;
+  protocol: Protocol;
   banner: string;
+  /** Bastiones atravesados. */
+  jumps: number;
+  tunnels: TunnelInfo[];
+  /** Túneles del perfil que no se pudieron abrir. */
+  tunnelErrors: { tunnel: string; error: CmdError }[];
   hostFingerprint: string | null;
   logPath: string | null;
   logError: string | null;

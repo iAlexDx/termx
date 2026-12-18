@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Label, Modal, btn, btnPrimary, field, input } from "../../components/ui";
 import { asCmdError } from "../../ipc/error";
-import { profileAdd, profileUpdate, type AuthSetting, type ProfileNode, type Settings } from "../../ipc/profiles";
+import {
+  DEFAULT_SERIAL, profileAdd, profileUpdate,
+  type AuthSetting, type ProfileNode, type Protocol, type SerialSettings, type Settings, type TunnelSpec,
+} from "../../ipc/profiles";
+import { tunnelText } from "../../ipc/tunnels";
+import { SerialFields } from "../serial/SerialFields";
+import { EMPTY_TUNNEL, TunnelRow } from "../tunnels/TunnelRow";
 import { vaultList, vaultStatus, type CredentialMeta } from "../../ipc/vault";
 import { useDialogs } from "../dialogs/Dialogs";
 import { useT } from "../../i18n";
@@ -10,6 +16,9 @@ import type { EditRequest } from "./SessionTree";
 import { VENDORS, inherited } from "./tree";
 
 type Tri = "" | "yes" | "no";
+type TunnelMode = "" | "own" | "none";
+/** "" = heredar · "__direct" = conexión directa · id = bastión. */
+const DIRECT = "__direct";
 type AuthMode = "" | "prompt" | "vault" | "keyFile";
 
 const toTri = (b: boolean | undefined): Tri => (b === undefined ? "" : b ? "yes" : "no");
@@ -49,6 +58,12 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
   const [color, setColor] = useState(s.color ?? "");
   const [keepalive, setKeepalive] = useState(s.keepaliveSecs?.toString() ?? "");
   const [notes, setNotes] = useState(node?.notes ?? "");
+  const [protocol, setProtocol] = useState<Protocol | "">(s.protocol ?? "");
+  const [jump, setJump] = useState(s.jump === undefined ? "" : s.jump === "" ? DIRECT : s.jump);
+  const [serial, setSerial] = useState<SerialSettings>(s.serial ?? DEFAULT_SERIAL);
+  const [tunnelMode, setTunnelMode] = useState<TunnelMode>(
+    s.tunnels === undefined ? "" : s.tunnels.length ? "own" : "none");
+  const [tunnels, setTunnels] = useState<TunnelSpec[]>(s.tunnels?.length ? s.tunnels : []);
   const [creds, setCreds] = useState<CredentialMeta[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,6 +83,13 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
   const authLabel = (a: AuthSetting) =>
     a.kind === "prompt" ? t("editor.authPromptShort") : a.kind === "vault" ? credLabel(a.credentialId) : t("editor.authKey", { path: a.path });
 
+  // Protocolo efectivo (propio o heredado) para decidir qué campos mostrar.
+  const effProtocol: Protocol = protocol || (inherited(nodes, parent, "protocol")?.value as Protocol | undefined) || "ssh";
+  const isSerial = effProtocol === "serial";
+  // Bastiones posibles: sesiones SSH que no sean esta misma.
+  const bastions = nodes.filter((n) => n.kind === "session" && n.id !== node?.id && (n.settings.protocol ?? "ssh") === "ssh");
+  const nodeName = (id: string) => nodes.find((n) => n.id === id)?.name ?? "?";
+
   const build = (): Settings => {
     let auth: AuthSetting | undefined;
     if (authMode === "prompt") auth = { kind: "prompt" };
@@ -86,6 +108,11 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
       autoReconnect: fromTri(autoReconnect),
       color: opt(color),
       keepaliveSecs: keepalive ? Number(keepalive) : undefined,
+      protocol: protocol || undefined,
+      jump: jump === "" ? undefined : jump === DIRECT ? "" : jump,
+      tunnels: tunnelMode === "" ? undefined : tunnelMode === "none" ? [] : tunnels,
+      // En carpetas, los ajustes serie solo se guardan si la carpeta es de serie.
+      serial: isSerial && (kind === "session" || protocol === "serial") ? serial : undefined,
     };
   };
 
@@ -124,13 +151,37 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
         </p>
         <div className="grid grid-cols-3 gap-3">
           <Label text={t("editor.name")}><input className={input} autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></Label>
+          <Label text={t("editor.protocol")}>
+            <select className={`${field} w-full`} value={protocol} onChange={(e) => setProtocol(e.target.value as Protocol | "")}>
+              <option value="">{t("editor.inherit", { value: inh("protocol", (v) => t(`protocols.${v}`), t("protocols.ssh")) })}</option>
+              <option value="ssh">{t("protocols.ssh")}</option>
+              <option value="telnet">{t("protocols.telnet")}</option>
+              <option value="serial">{t("protocols.serial")}</option>
+            </select>
+          </Label>
+          <Label text={t("editor.jump")} hint={isSerial ? undefined : t("editor.jumpHint")}>
+            <select className={`${field} w-full`} value={jump} disabled={isSerial} onChange={(e) => setJump(e.target.value)}>
+              <option value="">{t("editor.inherit", { value: inh("jump", (v) => (v === "" ? t("editor.jumpDirect") : nodeName(v)), t("editor.jumpDirect")) })}</option>
+              <option value={DIRECT}>{t("editor.jumpDirect")}</option>
+              {bastions.map((b) => <option key={b.id} value={b.id}>{b.name}{b.settings.host ? ` · ${b.settings.host}` : ""}</option>)}
+            </select>
+          </Label>
+        </div>
+        {isSerial && (kind === "session" || protocol === "serial") && (
+          <fieldset className="rounded border border-neutral-800 p-3">
+            <legend className="px-1 text-xs text-neutral-400">{t("editor.serialSection")}</legend>
+            <SerialFields value={serial} onChange={setSerial} required={kind === "session"} />
+          </fieldset>
+        )}
+        <div className="grid grid-cols-3 gap-3">
           <Label text={t("editor.host")}>
-            <input className={input} value={host} onChange={(e) => setHost(e.target.value)}
-              placeholder={inh("host", (v) => v, kind === "session" ? t("editor.required") : "—")} required={kind === "session" && !inherited(nodes, parent, "host")} />
+            <input className={input} value={host} onChange={(e) => setHost(e.target.value)} disabled={isSerial}
+              placeholder={isSerial ? t("editor.hostSerial") : inh("host", (v) => v, kind === "session" ? t("editor.required") : "—")}
+              required={kind === "session" && !isSerial && !inherited(nodes, parent, "host")} />
           </Label>
           <Label text={t("editor.port")}>
             <input className={input} type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)}
-              placeholder={inh("port", (v) => String(v), "22")} />
+              disabled={isSerial} placeholder={inh("port", (v) => String(v), effProtocol === "telnet" ? "23" : "22")} />
           </Label>
           <Label text={t("editor.username")}>
             <input className={input} value={username} onChange={(e) => setUsername(e.target.value)}
@@ -204,6 +255,33 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
             {t("editor.force")}
           </label>
+        )}
+        {effProtocol === "ssh" && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 text-sm">
+              <span className="text-neutral-400">{t("editor.tunnels")}</span>
+              <select className={field} value={tunnelMode} onChange={(e) => {
+                const m = e.target.value as TunnelMode;
+                setTunnelMode(m);
+                if (m === "own" && tunnels.length === 0) setTunnels([{ ...EMPTY_TUNNEL }]);
+              }}>
+                <option value="">{t("editor.tunnelsInherit", {
+                  value: inh("tunnels", (v) => (v.length ? v.map(tunnelText).join(", ") : t("editor.tunnelsNone")), t("editor.tunnelsNone")),
+                })}</option>
+                <option value="own">{t("editor.tunnelsOwn")}</option>
+                <option value="none">{t("editor.tunnelsNone")}</option>
+              </select>
+              {tunnelMode === "own" && (
+                <button type="button" className="text-xs text-sky-400 hover:text-sky-300"
+                  onClick={() => setTunnels([...tunnels, { ...EMPTY_TUNNEL }])}>{t("editor.addTunnel")}</button>
+              )}
+            </div>
+            {tunnelMode === "own" && tunnels.map((tn, i) => (
+              <TunnelRow key={i} value={tn} onChange={(v) => setTunnels(tunnels.map((x, j) => (j === i ? v : x)))}
+                action={<button type="button" aria-label={t("common.delete")} className="px-1 text-neutral-500 hover:text-red-400"
+                  onClick={() => setTunnels(tunnels.filter((_, j) => j !== i))}>×</button>} />
+            ))}
+          </div>
         )}
         <Label text={t("editor.notes")}><textarea className={`${input} h-14`} value={notes} onChange={(e) => setNotes(e.target.value)} /></Label>
         {error && <p className="text-sm text-red-400">{error}</p>}

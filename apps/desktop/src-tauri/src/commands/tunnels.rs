@@ -99,12 +99,21 @@ fn list(live: &LiveSession) -> Vec<TunnelInfo> {
         .unwrap_or_default()
 }
 
+/// Túnel del perfil que no se pudo abrir; la UI traduce `error`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelError {
+    /// `L 127.0.0.1:8080 → 10.0.0.5:80`
+    pub tunnel: String,
+    pub error: CmdError,
+}
+
 /// Abre los túneles del perfil. Los que fallan (puerto ocupado, servidor que no
 /// permite reenvío) se informan sin cortar la sesión.
 pub async fn open_profile_tunnels(
     live: &LiveSession,
     specs: Vec<TunnelSpec>,
-) -> (Vec<TunnelInfo>, Vec<String>) {
+) -> (Vec<TunnelInfo>, Vec<TunnelError>) {
     let mut errors = Vec::new();
     if let Some(conn) = live.ssh() {
         for t in specs {
@@ -113,7 +122,10 @@ pub async fn open_profile_tunnels(
                 Ok(f) => {
                     live.add_tunnel(f, true);
                 }
-                Err(e) => errors.push(format!("{}: {e}", spec.describe())),
+                Err(e) => errors.push(TunnelError {
+                    tunnel: spec.describe(),
+                    error: e.into(),
+                }),
             }
         }
     }

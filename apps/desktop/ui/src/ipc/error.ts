@@ -2,6 +2,8 @@
 export interface CmdError {
   code: string;
   message: string;
+  /** Bastión en el que falló la conexión (ProxyJump). */
+  hop?: string;
 }
 
 export function asCmdError(err: unknown): CmdError {

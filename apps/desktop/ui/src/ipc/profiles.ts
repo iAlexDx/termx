@@ -14,8 +14,36 @@ export interface DeviceHint {
   force: boolean;
 }
 
+export type Protocol = "ssh" | "telnet" | "serial";
+
+export type TunnelKind = "local" | "remote" | "dynamic";
+
+/** Túnel guardado (se abre al conectar) o pedido sobre la marcha. */
+export interface TunnelSpec {
+  kind: TunnelKind;
+  /** Vacío = 127.0.0.1. */
+  bindAddr: string;
+  bindPort: number;
+  destHost: string;
+  destPort: number;
+}
+
+export interface SerialSettings {
+  port: string;
+  baudRate: number;
+  dataBits: number;
+  parity: "none" | "odd" | "even";
+  stopBits: number;
+  flowControl: "none" | "software" | "hardware";
+}
+
+export const DEFAULT_SERIAL: SerialSettings = {
+  port: "", baudRate: 9600, dataBits: 8, parity: "none", stopBits: 1, flowControl: "none",
+};
+
 /** Todo opcional: lo que falta se hereda de la carpeta padre. */
 export interface Settings {
+  protocol?: Protocol;
   host?: string;
   port?: number;
   username?: string;
@@ -28,6 +56,11 @@ export interface Settings {
   logDir?: string;
   autoReconnect?: boolean;
   color?: string;
+  /** Sesión guardada que hace de bastión; "" = conexión directa (corta la herencia). */
+  jump?: string;
+  /** [] = ninguno (corta la herencia). */
+  tunnels?: TunnelSpec[];
+  serial?: SerialSettings;
 }
 
 export interface ProfileNode {
@@ -43,6 +76,7 @@ export interface Resolved {
   id: string;
   name: string;
   path: string[];
+  protocol: Protocol;
   host: string;
   port: number;
   username: string | null;
@@ -51,6 +85,9 @@ export interface Resolved {
   logging: boolean;
   autoReconnect: boolean;
   color: string | null;
+  jump: string | null;
+  tunnels: TunnelSpec[];
+  serial: SerialSettings | null;
 }
 
 export interface SearchHit {

@@ -18,13 +18,36 @@ const KNOWN: Record<string, MessageKey> = {
   notFound: "errors.notFound",
   shortMaster: "errors.shortMaster",
   emptyLabel: "errors.emptyLabel",
+  missingSerialPort: "errors.missingSerialPort",
+  jumpMissing: "errors.jumpMissing",
+  jumpCycle: "errors.jumpCycle",
+  jumpNotSsh: "errors.jumpNotSsh",
+  jumpTooDeep: "errors.jumpTooDeep",
+  jumpNeedsCredential: "errors.jumpNeedsCredential",
+  invalidTunnel: "errors.invalidTunnel",
+  tunnel: "errors.tunnel",
+  notSsh: "errors.notSsh",
+  exists: "errors.exists",
+  sftpNotFound: "errors.sftpNotFound",
+  permissionDenied: "errors.permissionDenied",
+  cancelled: "errors.cancelled",
+  sftpUnavailable: "errors.sftpUnavailable",
+  telnet: "errors.telnet",
+  serial: "errors.serial",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */
-const WITH_DETAIL = new Set(["hostKeyRejected", "badKey"]);
+const WITH_DETAIL = new Set([
+  "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
+  "telnet", "serial", "jumpNotSsh", "jumpCycle",
+]);
 
 export function errorText(t: Translate, e: CmdError): string {
   const key = KNOWN[e.code];
-  if (!key) return e.message; // ssh, io, invalid…: el detalle técnico tal cual
-  return WITH_DETAIL.has(e.code) ? t("errors.detail", { message: t(key), detail: e.message }) : t(key);
+  // ssh, io, invalid…: el detalle técnico tal cual.
+  const text = !key ? e.message
+    : WITH_DETAIL.has(e.code) ? t("errors.detail", { message: t(key), detail: e.message })
+    : t(key);
+  // Fallos en un bastión: se dice en cuál (el destino ni se llegó a tocar).
+  return e.hop && e.code !== "jumpNeedsCredential" ? t("errors.viaHop", { hop: e.hop, message: text }) : text;
 }
