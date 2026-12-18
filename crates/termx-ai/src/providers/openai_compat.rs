@@ -8,7 +8,6 @@ use url::Url;
 use super::{ensure_local, http_client};
 use crate::adapter::{AiAdapter, AiError, ProviderInfo, ProviderKind};
 use crate::context::{CopilotTask, DeviceContext, Suggestion, parse_model_output};
-use crate::safety::assess_risk;
 
 pub const LM_STUDIO_DEFAULT_URL: &str = "http://localhost:1234";
 pub const LLAMA_CPP_DEFAULT_URL: &str = "http://localhost:8080";
@@ -109,10 +108,6 @@ impl AiAdapter for OpenAiCompatAdapter {
             .map(|c| c.message.content)
             .unwrap_or_default();
         let (commands, explanation) = parse_model_output(&content).map_err(AiError::BadResponse)?;
-        Ok(Suggestion {
-            risk: assess_risk(&commands),
-            commands,
-            explanation,
-        })
+        Ok(Suggestion::from_model(commands, explanation))
     }
 }

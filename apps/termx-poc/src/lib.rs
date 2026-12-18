@@ -18,6 +18,7 @@ pub mod pipeline {
             mode: name(&fp.mode),
             hostname: fp.hostname.clone(),
             recent_output: s.recent_lines.clone(),
+            ..termx_ai::DeviceContext::default()
         }
     }
 }

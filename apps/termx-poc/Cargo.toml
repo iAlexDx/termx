@@ -35,3 +35,7 @@ path = "src/main.rs"
 [[bin]]
 name = "termx-fake-device"
 path = "src/bin/fake_device.rs"
+
+[[bin]]
+name = "termx-fake-llm"
+path = "src/bin/fake_llm.rs"

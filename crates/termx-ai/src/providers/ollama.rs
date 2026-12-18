@@ -8,7 +8,6 @@ use url::Url;
 use super::{ensure_local, http_client};
 use crate::adapter::{AiAdapter, AiError, ProviderInfo, ProviderKind};
 use crate::context::{CopilotTask, DeviceContext, Suggestion, parse_model_output};
-use crate::safety::assess_risk;
 
 pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 
@@ -95,11 +94,7 @@ impl AiAdapter for OllamaAdapter {
             .await?;
         let (commands, explanation) =
             parse_model_output(&resp.message.content).map_err(AiError::BadResponse)?;
-        Ok(Suggestion {
-            risk: assess_risk(&commands),
-            commands,
-            explanation,
-        })
+        Ok(Suggestion::from_model(commands, explanation))
     }
 
     /// Al apagar el interruptor pedimos a Ollama que descargue el modelo de RAM/VRAM.

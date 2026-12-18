@@ -23,6 +23,7 @@ pub fn run() {
             };
             std::fs::create_dir_all(&dir)?;
             app.manage(state::AppState::new(&dir));
+            commands::ai::restore(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -78,6 +79,12 @@ pub fn run() {
             commands::snippets::snippet_save,
             commands::snippets::snippet_delete,
             commands::snippets::snippet_move,
+            commands::ai::ai_status,
+            commands::ai::ai_detect,
+            commands::ai::ai_enable,
+            commands::ai::ai_disable,
+            commands::ai::ai_suggest,
+            commands::ai::ai_insert,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar TermX");

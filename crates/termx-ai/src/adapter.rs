@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::context::{CopilotTask, DeviceContext, Suggestion};
 
@@ -19,7 +19,7 @@ pub enum AiError {
     NoModels,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     Ollama,
@@ -27,7 +27,7 @@ pub enum ProviderKind {
     LlamaCpp,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderInfo {
     pub kind: ProviderKind,
     pub base_url: String,
