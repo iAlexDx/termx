@@ -203,8 +203,11 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         run: |
+          # El empaquetador comprueba los .sig con la llave pública de plugins.updater.
+          node -e 'console.log(JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.TERMX_UPDATER_PUBKEY}}}))' \
+            > "$RUNNER_TEMP/tauri.updater.json"
           pnpm tauri build ${{ matrix.args }} \
-            --config '{"bundle":{"createUpdaterArtifacts":true}}' \
+            --config "$RUNNER_TEMP/tauri.updater.json" \
             --config "$RUNNER_TEMP/tauri.override.json"
 
       # ── Comprobaciones ─────────────────────────────────────────────────────────────────
