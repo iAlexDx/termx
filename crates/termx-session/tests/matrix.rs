@@ -94,10 +94,16 @@ fn console_cable(persona: Persona) -> String {
         .to_string();
     // SAFETY: descriptores recién creados y de nuestra propiedad.
     let master = unsafe { std::fs::File::from_raw_fd(master) };
-    // El esclavo se cierra: TermX lo abrirá por su ruta (como un puerto real).
-    unsafe { libc::close(slave) };
+    // TermX abrirá el esclavo por su ruta (como un puerto real). Este descriptor se
+    // mantiene abierto mientras dure la consola: sin ningún esclavo abierto, leer del
+    // maestro da EIO y el simulador terminaría antes de que TermX llegue a abrirlo.
+    // SAFETY: descriptor recién creado y de nuestra propiedad.
+    let slave = unsafe { std::fs::File::from_raw_fd(slave) };
     let master = tokio::fs::File::from_std(master);
-    tokio::spawn(sim::serve_console(persona, master));
+    tokio::spawn(async move {
+        let _slave = slave;
+        sim::serve_console(persona, master).await;
+    });
     path
 }
 
