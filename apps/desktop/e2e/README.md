@@ -97,3 +97,11 @@ target/release/termx-fake-llm --port 11434 &
 APP=/tmp/termx-ai LABEL=con-ia-apagada node apps/desktop/e2e/ai-perf.mjs
 APP=/tmp/termx-noai LABEL=sin-ia node apps/desktop/e2e/ai-perf.mjs
 ```
+
+`themes.mjs` recorre los temas de color (Violeta, Océano, Bosque, Brasa y Claro) con un Cisco:
+comprueba el fondo de cada tema, el menú de temas y que el elegido se recuerda al recargar.
+
+```bash
+target/debug/termx-fake-device --persona cisco --port 2240 &
+node apps/desktop/e2e/themes.mjs
+```

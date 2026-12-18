@@ -35,6 +35,7 @@ const es = {
     reconnect: "Reconectar panel",
     closePane: "Cerrar panel",
     language: "Idioma: {name}",
+    theme: "Tema: {name}",
     sftp: "Panel SFTP",
     tunnels: "Túneles de la sesión",
     snippets: "Gestionar snippets",
@@ -42,6 +43,14 @@ const es = {
     highlight: "Resaltado de la salida",
     multiExec: "Multi-Exec: enviar a varias sesiones",
     vendorOf: "Fabricante de la pestaña: {name}",
+  },
+  theme: {
+    title: "Tema",
+    violet: "Violeta",
+    ocean: "Océano",
+    forest: "Bosque",
+    ember: "Brasa",
+    light: "Claro",
   },
   palette: {
     placeholder: "Buscar sesión por nombre, carpeta o IP… o una acción",

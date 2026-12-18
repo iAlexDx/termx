@@ -10,6 +10,7 @@ import {
 import { useDialogs } from "../dialogs/Dialogs";
 import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
+import { useTheme } from "../theme/ThemeProvider";
 
 export interface PaneState {
   title?: string;
@@ -50,34 +51,13 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
 /** Fuente del terminal: JetBrains Mono va incluida en la app; el resto son reservas del sistema. */
 const TERMINAL_FONT = "'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace";
 
-/** Paleta ANSI de TermX: mismo fondo que la interfaz (ink-950) y colores legibles sobre él. */
-const TERMINAL_THEME = {
-  background: "#0d1017",
-  foreground: "#d7dce6",
-  cursor: "#a9a5ff",
-  cursorAccent: "#0d1017",
-  selectionBackground: "#5d50ef59",
-  black: "#1b1f2a",
-  red: "#f2677b",
-  green: "#4fd69c",
-  yellow: "#f4c56a",
-  blue: "#6ea8ff",
-  magenta: "#b493ff",
-  cyan: "#4fd1e0",
-  white: "#c9d0dc",
-  brightBlack: "#5b6479",
-  brightRed: "#ff8a9a",
-  brightGreen: "#7be8b6",
-  brightYellow: "#ffd88f",
-  brightBlue: "#93bfff",
-  brightMagenta: "#cbb2ff",
-  brightCyan: "#7fe3ee",
-  brightWhite: "#f4f6fa",
-};
 
 export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror }: Props) {
   const dialogs = useDialogs();
   const t = useT();
+  const { def: themeDef } = useTheme();
+  const themeRef = useRef(themeDef.terminal);
+  themeRef.current = themeDef.terminal;
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -88,6 +68,11 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   cbs.current = { onState, onShortcut, tr: t, mirror };
   const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
 
+  // Cambio de tema en caliente: xterm repinta con la paleta nueva.
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = themeDef.terminal;
+  }, [themeDef]);
+
   useEffect(() => {
     const term = new Terminal({
       cursorBlink: true,
@@ -96,7 +81,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       lineHeight: 1.15,
       cursorStyle: "bar",
       scrollback: 10_000,
-      theme: TERMINAL_THEME,
+      theme: themeRef.current,
     });
     termRef.current = term;
     const fit = new FitAddon();

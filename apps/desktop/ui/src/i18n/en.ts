@@ -35,6 +35,7 @@ const en: Messages = {
     reconnect: "Reconnect pane",
     closePane: "Close pane",
     language: "Language: {name}",
+    theme: "Theme: {name}",
     sftp: "SFTP panel",
     tunnels: "Session tunnels",
     snippets: "Manage snippets",
@@ -42,6 +43,14 @@ const en: Messages = {
     highlight: "Output highlighting",
     multiExec: "Multi-Exec: send to several sessions",
     vendorOf: "Tab vendor: {name}",
+  },
+  theme: {
+    title: "Theme",
+    violet: "Violet",
+    ocean: "Ocean",
+    forest: "Forest",
+    ember: "Ember",
+    light: "Light",
   },
   palette: {
     placeholder: "Search a session by name, folder or IP… or an action",

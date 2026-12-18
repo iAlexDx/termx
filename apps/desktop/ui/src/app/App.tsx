@@ -26,8 +26,11 @@ import { MODE_ACCENT, VendorBadge, VendorMenu, fingerprintText, modeOf } from ".
 import { HighlightPanel } from "../features/highlight/HighlightPanel";
 import { MultiExecBar, type MultiExecSession } from "../features/multiexec/MultiExecBar";
 import type { AiStatus } from "../ipc/ai";
-import { ArrowLeftRight, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Plus, Search, Sparkles, X } from "lucide-react";
+import { ArrowLeftRight, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
 import { Logo } from "../components/Logo";
+import { ThemeMenu } from "../features/theme/ThemeMenu";
+import { useTheme } from "../features/theme/ThemeProvider";
+import { THEME_IDS } from "../features/theme/themes";
 
 // IA local opcional: chunks diferidos. Con la IA apagada no se descargan ni se ejecutan.
 const AiSettingsPanel = lazy(() => import("../features/ai/AiSettingsPanel"));
@@ -74,6 +77,8 @@ let nextKey = 1;
 
 export function App() {
   const { t: tr, lang, setLang } = useI18n();
+  const { theme, setTheme } = useTheme();
+  const [themeMenu, setThemeMenu] = useState(false);
   const [nodes, setNodes] = useState<ProfileNode[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<number | null>(null);
@@ -280,6 +285,8 @@ export function App() {
       { id: "reconnect", label: tr("actions.reconnect"), hint: shortcutHint("reconnect"), run: () => run("reconnect") },
       { id: "closePane", label: tr("actions.closePane"), hint: shortcutHint("closePane"), run: () => run("closePane") },
     ] : []),
+    ...THEME_IDS.filter((id) => id !== theme).map((id) => (
+      { id: `theme-${id}`, label: tr("actions.theme", { name: tr(`theme.${id}`) }), run: () => setTheme(id) })),
     ...(Object.keys(LANGUAGES) as Lang[]).filter((l) => l !== lang).map((l) => (
       { id: `lang-${l}`, label: tr("actions.language", { name: LANGUAGES[l] }), run: () => setLang(l) })),
   ];
@@ -417,6 +424,10 @@ export function App() {
                 className={statusBtn(false)}><ArrowLeftRight size={13} aria-hidden />{tr("tunnels.title")}</button>
               <button onClick={() => setSftpOpen((o) => !o)} title={tr("actions.sftp")} aria-pressed={sftpOpen}
                 className={statusBtn(sftpOpen)}><FolderOpen size={13} aria-hidden />{tr("sftp.title")}</button>
+              <button onClick={() => setThemeMenu((o) => !o)} title={tr("theme.title")} aria-pressed={themeMenu}
+                data-testid="theme-toggle" className={statusBtn(themeMenu)}>
+                <Palette size={13} aria-hidden />{tr(`theme.${theme}`)}
+              </button>
               <span className="ml-1.5 flex items-center gap-1 border-l border-ink-800 pl-2.5 text-ink-500">
                 <Languages size={13} aria-hidden />
                 <select aria-label={tr("app.language")} title={tr("app.language")} value={lang}
@@ -457,6 +468,7 @@ export function App() {
             onPick={(v) => setVendor(vendorMenu.tabKey, vendorMenu.paneKey, v)} onClose={() => setVendorMenu(null)} />
         ) : null;
       })()}
+      {themeMenu && <ThemeMenu onClose={() => setThemeMenu(false)} />}
       <HostKeyDialog />
     </DialogsProvider>
   );

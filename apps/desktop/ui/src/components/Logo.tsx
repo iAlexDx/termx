@@ -4,8 +4,8 @@ export function Logo({ size = 24 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0">
       <defs>
         <linearGradient id="termx-logo" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#8b85ff" />
-          <stop offset="1" stopColor="#4c3fd2" />
+          <stop offset="0" style={{ stopColor: "var(--color-brand-400)" }} />
+          <stop offset="1" style={{ stopColor: "var(--color-brand-700)" }} />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="8" fill="url(#termx-logo)" />
