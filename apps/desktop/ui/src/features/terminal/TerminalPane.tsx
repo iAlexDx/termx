@@ -46,6 +46,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
   const connectRef = useRef<() => void>(() => {});
   const cbs = useRef({ onState, onShortcut });
@@ -65,16 +66,10 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
     fitRef.current = fit;
     term.loadAddon(fit);
     term.open(host.current!);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch {
-      // Sin WebGL (VM, drivers, WebKitGTK): xterm sigue con el renderizador DOM.
-    }
     fit.fit();
-    // Solo en desarrollo: las pruebas E2E leen el buffer (con WebGL no hay texto en el DOM).
-    const devText = import.meta.env.DEV
+    // Solo en desarrollo o con VITE_TERMX_E2E=1: las pruebas E2E leen el buffer (con WebGL no
+    // hay texto en el DOM).
+    const devText = import.meta.env.DEV || import.meta.env.VITE_TERMX_E2E
       ? ((window as unknown as { __termxScreens?: Map<HTMLElement, () => string> }).__termxScreens ??= new Map())
       : null;
     devText?.set(host.current!, () => {
@@ -212,15 +207,37 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       resize.dispose();
       if (sessionId.current !== null) void closeSession(sessionId.current);
       devText?.delete(host.current!);
+      webglRef.current = null;
       term.dispose();
     };
     // La sesión vive lo que vive el panel: no se reabre si cambian los callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
+  // WebGL solo en la pestaña visible: cada contexto cuesta varios MB (atlas de glifos) y el
+  // navegador limita cuántos hay a la vez. Las pestañas ocultas usan el renderizador DOM,
+  // que no pinta nada mientras no se ven.
   useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    if (active && !webglRef.current) {
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => {
+          webgl.dispose();
+          webglRef.current = null;
+        });
+        term.loadAddon(webgl);
+        webglRef.current = webgl;
+      } catch {
+        // Sin WebGL (VM, drivers, WebKitGTK): xterm sigue con el renderizador DOM.
+      }
+    } else if (!active && webglRef.current) {
+      webglRef.current.dispose();
+      webglRef.current = null;
+    }
     if (active) fitRef.current?.fit();
-    if (active && focused) termRef.current?.focus();
+    if (active && focused) term.focus();
   }, [active, focused]);
 
   return (
