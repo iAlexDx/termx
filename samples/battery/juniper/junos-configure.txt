@@ -1,0 +1,8 @@
+#! vendor: juniper
+#! mode: config
+#! host: mx960-re0
+netops@mx960-re0> configure
+Entering configuration mode
+
+[edit]
+netops@mx960-re0# 

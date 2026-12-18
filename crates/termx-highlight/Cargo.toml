@@ -1,0 +1,15 @@
+[package]
+name = "termx-highlight"
+description = "Resaltado regex en tiempo real para TermX: reglas → color ANSI sobre la salida del equipo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+termx-fingerprint = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+getrandom = "0.4"

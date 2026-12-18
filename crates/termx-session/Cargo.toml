@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 termx-fingerprint = { workspace = true }
+termx-highlight = { workspace = true }
+termx-risk = { workspace = true }
 termx-ssh = { workspace = true }
 termx-core = { workspace = true }
 termx-telnet = { workspace = true }

@@ -1,0 +1,6 @@
+#! vendor: huawei
+#! mode: config
+#! host: Core-SW
+[Core-SW]interface Vlanif10
+[Core-SW-Vlanif10]ip address 10.1.10.1 24
+[Core-SW-Vlanif10]

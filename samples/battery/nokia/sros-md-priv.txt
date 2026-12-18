@@ -1,0 +1,5 @@
+#! vendor: nokia
+#! mode: privileged
+#! host: PE-3
+[/]
+A:admin@PE-3# 

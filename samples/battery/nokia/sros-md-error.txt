@@ -1,0 +1,9 @@
+#! vendor: nokia
+#! mode: privileged
+#! host: P-CORE-4
+[/]
+A:admin@P-CORE-4# show foo
+MINOR: MGMT_CORE #2201: Unknown element - 'foo'
+
+[/]
+A:admin@P-CORE-4# 

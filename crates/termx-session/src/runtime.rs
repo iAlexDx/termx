@@ -11,7 +11,8 @@ use termx_serial::{SerialCloser, SerialConfig, SerialError, SerialWriter};
 use termx_ssh::{PtyWriter, SshConfig, SshConnection, SshError};
 use termx_telnet::{TelnetCloser, TelnetConfig, TelnetError, TelnetWriter};
 
-use tokio::sync::{Notify, oneshot};
+use termx_highlight::{Highlighter, RuleSet};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::fingerprint::{FingerprintHandle, status_line};
@@ -75,7 +76,13 @@ pub struct SessionOptions {
     pub log: Option<LogOptions>,
     /// Esperar a [`SessionHandle::ack`] (la UI) antes de seguir leyendo. Sin UI, `false`.
     pub flow_control: bool,
+    /// Reglas de resaltado (compartidas por todas las sesiones; cambian en caliente).
+    /// `None` = la salida llega a la UI tal cual.
+    pub highlight: Option<watch::Receiver<Arc<RuleSet>>>,
 }
+
+/// Cuánto se espera a que llegue el resto de una palabra partida antes de enviarla.
+const HOLD_FLUSH: std::time::Duration = std::time::Duration::from_millis(10);
 
 impl Default for SessionOptions {
     fn default() -> Self {
@@ -85,6 +92,7 @@ impl Default for SessionOptions {
             manual_hint: None,
             log: None,
             flow_control: false,
+            highlight: None,
         }
     }
 }
@@ -333,6 +341,7 @@ pub async fn open_target(
             logger,
             flow: opts.flow_control.then(|| flow.clone()),
         },
+        opts.highlight,
         sink,
         stop_rx,
     ));
@@ -366,15 +375,63 @@ impl Taps {
     }
 }
 
+/// Resaltado de la salida, si la sesión lo usa.
+struct Paint {
+    hl: Highlighter,
+    rules: watch::Receiver<Arc<RuleSet>>,
+}
+
+impl Paint {
+    fn new(mut rules: watch::Receiver<Arc<RuleSet>>) -> Self {
+        let hl = Highlighter::new(rules.borrow_and_update().clone());
+        Self { hl, rules }
+    }
+}
+
+/// Entrega un lote a la UI (resaltado si toca) y lo cuenta para el control de flujo.
+fn deliver(batch: Vec<u8>, paint: &mut Option<Paint>, taps: &Taps, sink: &mut impl SessionSink) {
+    let batch = match paint {
+        Some(p) => {
+            let mut out = Vec::with_capacity(batch.len() + batch.len() / 8);
+            p.hl.process(&batch, &mut out);
+            out
+        }
+        None => batch,
+    };
+    if batch.is_empty() {
+        return;
+    }
+    if let Some(flow) = &taps.flow {
+        flow.unacked.fetch_add(batch.len(), Ordering::AcqRel);
+    }
+    sink.data(batch);
+}
+
+fn flush_paint(paint: &mut Option<Paint>, taps: &Taps, sink: &mut impl SessionSink) {
+    if let Some(p) = paint
+        && p.hl.has_pending()
+    {
+        let mut out = Vec::new();
+        p.hl.flush(&mut out);
+        if let Some(flow) = &taps.flow {
+            flow.unacked.fetch_add(out.len(), Ordering::AcqRel);
+        }
+        sink.data(out);
+    }
+}
+
 async fn output_loop(
     closer: Closer,
     mut events: tokio::sync::mpsc::Receiver<TermEvent>,
     taps: Taps,
+    highlight: Option<watch::Receiver<Arc<RuleSet>>>,
     mut sink: impl SessionSink,
     mut stop: oneshot::Receiver<()>,
 ) {
     let mut updates = taps.fp.subscribe();
+    let mut paint = highlight.map(Paint::new);
     let (exit_status, reason) = loop {
+        let pending = paint.as_ref().is_some_and(|p| p.hl.has_pending());
         // Backpressure: con demasiados bytes sin confirmar, no se lee más del PTY.
         if let Some(flow) = &taps.flow
             && flow.unacked.load(Ordering::Acquire) > HIGH_WATERMARK
@@ -401,10 +458,7 @@ async fn output_loop(
                             Err(_) => break,
                         }
                     }
-                    if let Some(flow) = &taps.flow {
-                        flow.unacked.fetch_add(batch.len(), Ordering::AcqRel);
-                    }
-                    sink.data(batch);
+                    deliver(batch, &mut paint, &taps, &mut sink);
                     if let Some(closed) = pending_close {
                         break closed;
                     }
@@ -414,12 +468,31 @@ async fn output_loop(
             },
             Ok(()) = updates.changed() => {
                 let fingerprint = updates.borrow_and_update().clone();
+                if let Some(p) = &mut paint {
+                    p.hl.set_vendor(fingerprint.vendor);
+                }
                 let status = status_line(&fingerprint);
                 sink.event(SessionEvent::Fingerprint { fingerprint, status });
+            }
+            Ok(()) = async {
+                match &mut paint {
+                    Some(p) => p.rules.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(p) = &mut paint {
+                    let rules = p.rules.borrow_and_update().clone();
+                    p.hl.set_rules(rules);
+                }
+            }
+            // La palabra retenida no tuvo continuación a tiempo: se envía ya.
+            _ = tokio::time::sleep(HOLD_FLUSH), if pending => {
+                flush_paint(&mut paint, &taps, &mut sink);
             }
             _ = &mut stop => break (None, CloseReason::Local),
         }
     };
+    flush_paint(&mut paint, &taps, &mut sink);
     closer.close().await;
     if let Some(l) = &taps.logger {
         l.note(format!(

@@ -1,0 +1,7 @@
+#! vendor: linux
+#! mode: user
+#! host: bastion
+ops@bastion:~$ ssh 10.0.0.1
+R1#exit
+Connection to 10.0.0.1 closed.
+ops@bastion:~$ 

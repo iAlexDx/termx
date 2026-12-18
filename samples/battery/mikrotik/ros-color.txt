@@ -1,0 +1,5 @@
+#! vendor: mikrotik
+#! mode: user
+#! host: CRS326
+#! note: RouterOS pinta el prompt con colores
+\e[m\e[36m[\e[m\e[33madmin\e[m\e[36m@\e[m\e[32mCRS326\e[m\e[36m] \e[m\e[35m> \e[m

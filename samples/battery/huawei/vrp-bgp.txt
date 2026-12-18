@@ -1,0 +1,6 @@
+#! vendor: huawei
+#! mode: config
+#! host: PE-HW-02
+#! banner: SSH-2.0-HUAWEI-1.5
+[PE-HW-02]bgp 65001
+[PE-HW-02-bgp]

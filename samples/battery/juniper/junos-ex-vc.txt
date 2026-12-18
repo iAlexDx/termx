@@ -1,0 +1,12 @@
+#! vendor: juniper
+#! mode: user
+#! host: ex4300-vc
+#! note: chasis virtual: {master:0} antes del prompt
+{master:0}
+ops@ex4300-vc> show virtual-chassis
+Preprovisioned Virtual Chassis
+Member ID  Status   Serial No    Model
+0 (FPC 0)  Prsnt    PE3714AF0123 ex4300-48t
+
+{master:0}
+ops@ex4300-vc> 

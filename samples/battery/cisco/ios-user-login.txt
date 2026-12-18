@@ -1,0 +1,11 @@
+#! vendor: cisco
+#! mode: user
+#! host: BR-RT01
+#! banner: SSH-2.0-Cisco-1.25
+#! note: login con banner MOTD que contiene almohadillas y mayor que
+**************************************************
+# Acceso restringido. Solo personal autorizado. #
+# > Todas las sesiones se registran <           #
+**************************************************
+
+BR-RT01>

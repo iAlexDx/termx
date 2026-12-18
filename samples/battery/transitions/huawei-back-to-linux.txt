@@ -1,0 +1,9 @@
+#! vendor: linux
+#! mode: user
+#! host: bastion
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+ops@bastion:~$ ssh 10.0.0.1
+<PE-HW-01>quit
+Info: The max number of VTY users is 10.
+Connection to 10.0.0.1 closed.
+ops@bastion:~$ 

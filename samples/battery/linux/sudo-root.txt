@@ -1,0 +1,6 @@
+#! vendor: linux
+#! mode: privileged
+#! host: nms01
+ops@nms01:~$ sudo -i
+[sudo] password for ops:
+root@nms01:~# 

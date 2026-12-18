@@ -1,0 +1,7 @@
+#! vendor: hp_comware
+#! mode: config
+#! host: HP-5500
+[HP-5500]vlan 10 20
+                 ^
+ % Too many parameters found at '^' position.
+[HP-5500]

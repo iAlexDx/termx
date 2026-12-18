@@ -1,0 +1,6 @@
+#! vendor: hp_aruba
+#! mode: config
+#! host: ProCurve-5412
+ProCurve-5412(config)# interface a1
+Invalid input: a1x
+ProCurve-5412(eth-A1)# 

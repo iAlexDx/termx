@@ -1,0 +1,7 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: R7
+#! note: redibujado del prompt con CR y borrado de línea
+R7#sh run | i hostname
+hostname R7
+R7#show cl\x08\x08\x08\x08\x08\x08\x08\e[K\rR7#

@@ -1,0 +1,8 @@
+#! vendor: huawei
+#! mode: config
+#! host: AR-LAB
+#! note: algunas versiones no dejan espacio tras 'Error:'
+[AR-LAB]interface gi 0/0/9
+                        ^
+Error:Wrong parameter found at '^' position.
+[AR-LAB]

@@ -1,0 +1,8 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: EDGE-RT1
+#! banner: SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13
+ops@bastion:~$ ssh admin@10.0.0.1
+(admin@10.0.0.1) Password:
+
+EDGE-RT1#

@@ -1,0 +1,7 @@
+#! vendor: fortinet
+#! mode: config
+#! host: FGVM01
+FGVM01 (port2) # set ip 10.0.0.1/40
+invalid netmask.
+Command fail. Return code -56
+FGVM01 (port2) # 

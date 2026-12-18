@@ -117,6 +117,8 @@ struct Device {
     level: u8,
     line: String,
     last_cr: bool,
+    /// Dentro de `pager` (pantalla alternativa, como `less` o `top`).
+    pager: bool,
 }
 
 /// Resultado de procesar bytes del teclado.
@@ -132,6 +134,7 @@ impl Device {
             level: 0,
             line: String::new(),
             last_cr: false,
+            pager: false,
         }
     }
 
@@ -215,7 +218,22 @@ impl Device {
         if let Some(text) = cmd.strip_prefix("echo ") {
             return (format!("{text}\r\n"), false);
         }
+        // `pager`: entra en la pantalla alternativa (como less/top); la siguiente línea sale.
+        if self.pager {
+            self.pager = false;
+            return ("\x1b[?1049l".into(), false);
+        }
+        if cmd == "pager" {
+            self.pager = true;
+            return (
+                "\x1b[?1049h\x1b[H\x1b[2JPAGER Gi0/1 down 10.0.0.1 (q para salir)\r\n".into(),
+                false,
+            );
+        }
         let p = self.persona;
+        if let Some(table) = interface_table(p, cmd) {
+            return (table, false);
+        }
         let next = match (p, cmd) {
             (_, "exit" | "quit" | "logout" | "/quit") if self.level == 0 => {
                 return (String::new(), true);
@@ -263,6 +281,41 @@ impl Device {
         };
         (err, false)
     }
+}
+
+/// Salida de ejemplo de los comandos de interfaces de cada fabricante (para el resaltado).
+fn interface_table(p: Persona, cmd: &str) -> Option<String> {
+    let rows: &[&str] = match (p, cmd) {
+        (Persona::Cisco | Persona::Aruba, "show ip interface brief" | "sh ip int br") => &[
+            "Interface              IP-Address      OK? Method Status                Protocol",
+            "GigabitEthernet0/0     10.0.0.1        YES NVRAM  up                    up",
+            "GigabitEthernet0/1     192.168.10.1    YES NVRAM  up                    up",
+            "GigabitEthernet0/2     unassigned      YES NVRAM  administratively down down",
+            "Loopback0              192.0.2.1       YES NVRAM  up                    up",
+        ],
+        (Persona::Cisco, "show logging" | "sh log") => &[
+            "*Dec 18 10:12:41.123: %LINK-3-UPDOWN: Interface GigabitEthernet0/2, changed state to down",
+            "*Dec 18 10:12:42.130: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/1, changed state to up",
+            "*Dec 18 10:13:02.001: %SYS-4-CONFIG_RESOLVE_FAILURE: System config parse from (tftp://255.255.255.255/network-confg) failed",
+            "*Dec 18 10:14:15.555: %BGP-5-ADJCHANGE: neighbor 10.0.0.2 Up",
+        ],
+        (Persona::Huawei | Persona::Comware, "display interface brief" | "dis int br") => &[
+            "Interface                   PHY   Protocol  InUti OutUti   inErrors  outErrors",
+            "GigabitEthernet0/0/1        up    up        0.01%  0.02%          0          0",
+            "GigabitEthernet0/0/2        down  down         0%     0%          0          0",
+            "Vlanif10                    up    up           --     --          0          0",
+            "LoopBack0                   up    up(s)        0%     0%          0          0",
+        ],
+        (Persona::Juniper, "show interfaces terse") => &[
+            "Interface               Admin Link Proto    Local                 Remote",
+            "ge-0/0/0                up    up",
+            "ge-0/0/0.0              up    up   inet     10.0.0.1/31",
+            "ge-0/0/1                up    down",
+            "lo0.0                   up    up   inet     192.0.2.7           --> 0/0",
+        ],
+        _ => return None,
+    };
+    Some(rows.iter().map(|r| format!("{r}\r\n")).collect())
 }
 
 // ─────────────────────────────── SSH ───────────────────────────────

@@ -1,0 +1,8 @@
+#! vendor: juniper
+#! mode: user
+#! host: qfx5120-spine1
+ops@qfx5120-spine1> show ip int br
+                         ^
+syntax error, expecting <command>.
+
+ops@qfx5120-spine1> 

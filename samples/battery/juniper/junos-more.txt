@@ -1,0 +1,11 @@
+#! vendor: juniper
+#! mode: user
+#! host: acx7100
+lab@acx7100> show interfaces terse
+Interface               Admin Link Proto    Local                 Remote
+et-0/0/0                up    up
+et-0/0/0.0              up    up   inet     10.0.0.1/31
+---(more)---\r            \r
+lo0.0                   up    up   inet     192.0.2.7           --> 0/0
+
+lab@acx7100> 

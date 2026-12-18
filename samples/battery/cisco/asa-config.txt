@@ -1,0 +1,7 @@
+#! vendor: cisco
+#! mode: config
+#! host: FW-ASA01
+FW-ASA01> enable
+Password: ********
+FW-ASA01# configure terminal
+FW-ASA01(config)# 

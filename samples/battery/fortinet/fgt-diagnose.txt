@@ -1,0 +1,8 @@
+#! vendor: fortinet
+#! mode: privileged
+#! host: FGT60F
+FGT60F # diagnose sys top 1 1
+Run Time:  12 days, 3 hours and 4 minutes
+0U, 0N, 1S, 99I, 0WA, 0HI, 0SI, 0ST; 1919T, 1101F
+          newcli      191      R       0.9     0.8
+FGT60F # 

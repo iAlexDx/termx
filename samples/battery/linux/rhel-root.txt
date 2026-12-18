@@ -1,0 +1,5 @@
+#! vendor: linux
+#! mode: privileged
+#! host: db01
+#! banner: SSH-2.0-OpenSSH_8.7
+[root@db01 ~]# 

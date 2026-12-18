@@ -1,5 +1,5 @@
 export type Shortcut =
-  | "palette" | "newTab" | "closePane" | "splitRight" | "splitDown" | "nextTab" | "prevTab" | "reconnect";
+  | "palette" | "newTab" | "closePane" | "splitRight" | "splitDown" | "nextTab" | "prevTab" | "reconnect" | "multiExec";
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
@@ -20,11 +20,12 @@ export function matchShortcut(e: KeyboardEvent, inTerminal: boolean): Shortcut |
     case "d": return "splitRight";
     case "e": return "splitDown";
     case "r": return "reconnect";
+    case "b": return "multiExec";
     default: return null;
   }
 }
 
 export const shortcutHint = (s: Shortcut) => {
   const m = isMac ? "⌘" : "Ctrl+Shift+";
-  return { palette: `${m}K`, newTab: `${m}T`, closePane: `${m}W`, splitRight: `${m}D`, splitDown: `${m}E`, nextTab: "Ctrl+Tab", prevTab: "Ctrl+Shift+Tab", reconnect: `${m}R` }[s];
+  return { palette: `${m}K`, newTab: `${m}T`, closePane: `${m}W`, splitRight: `${m}D`, splitDown: `${m}E`, nextTab: "Ctrl+Tab", prevTab: "Ctrl+Shift+Tab", reconnect: `${m}R`, multiExec: `${m}B` }[s];
 };

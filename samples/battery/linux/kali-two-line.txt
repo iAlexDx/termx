@@ -1,0 +1,6 @@
+#! vendor: linux
+#! mode: user
+#! host: kali
+#! note: prompt de dos líneas de Kali
+┌──(kali㉿kali)-[~]
+└─$ 

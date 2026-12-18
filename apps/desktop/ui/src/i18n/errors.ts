@@ -34,12 +34,15 @@ const KNOWN: Record<string, MessageKey> = {
   sftpUnavailable: "errors.sftpUnavailable",
   telnet: "errors.telnet",
   serial: "errors.serial",
+  patternEmpty: "errors.patternEmpty",
+  patternMatchesEmpty: "errors.patternMatchesEmpty",
+  patternInvalid: "errors.patternInvalid",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */
 const WITH_DETAIL = new Set([
   "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
-  "telnet", "serial", "jumpNotSsh", "jumpCycle",
+  "telnet", "serial", "jumpNotSsh", "jumpCycle", "patternInvalid",
 ]);
 
 export function errorText(t: Translate, e: CmdError): string {

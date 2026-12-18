@@ -1,0 +1,8 @@
+#! vendor: huawei
+#! mode: user
+#! host: USG6000-FW
+#! banner: SSH-2.0--
+#! note: banner SSH anonimizado; el MOTD de copyright decide
+Copyright (C) 2014-2026 Huawei Technologies Co., Ltd.
+All rights reserved.
+<USG6000-FW>

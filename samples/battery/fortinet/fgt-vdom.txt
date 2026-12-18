@@ -1,0 +1,8 @@
+#! vendor: fortinet
+#! mode: config
+#! host: FG3600E
+#! banner: SSH-2.0-FortiSSH_2.5
+FG3600E # config vdom
+FG3600E (vdom) # edit root
+current vf=root:0
+FG3600E (root) # 

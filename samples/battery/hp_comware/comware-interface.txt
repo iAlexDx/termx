@@ -1,0 +1,8 @@
+#! vendor: hp_comware
+#! mode: config
+#! host: H3C-S6520
+#! note: sin banner; el 'System View' de Comware lo distingue de Huawei
+<H3C-S6520>system-view
+System View: return to User View with Ctrl+Z.
+[H3C-S6520]interface Ten-GigabitEthernet1/0/49
+[H3C-S6520-Ten-GigabitEthernet1/0/49]

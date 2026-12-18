@@ -1,0 +1,7 @@
+#! vendor: juniper
+#! mode: user
+#! host: mx960-re0
+#! banner: SSH-2.0-OpenSSH_7.5
+Last login: Thu Dec 18 09:50:02 2026 from 10.0.0.50
+--- JUNOS 23.4R1.9 Kernel 64-bit  JNPR-12.1-20231201.0_builder_stable_12_
+netops@mx960-re0> 

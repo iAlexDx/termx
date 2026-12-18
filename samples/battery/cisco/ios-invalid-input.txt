@@ -1,0 +1,9 @@
+#! vendor: cisco
+#! mode: privileged
+#! host: core-sw-02
+#! note: prompt Cisco-like ambiguo; el error con '^' decide
+core-sw-02#display version
+           ^
+% Invalid input detected at '^' marker.
+
+core-sw-02#

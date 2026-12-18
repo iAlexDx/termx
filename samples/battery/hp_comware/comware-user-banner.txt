@@ -1,0 +1,11 @@
+#! vendor: hp_comware
+#! mode: user
+#! host: HPE-5130-ACC1
+#! banner: SSH-2.0-Comware-7.1.064
+******************************************************************************
+* Copyright (c) 2010-2026 Hewlett Packard Enterprise Development LP          *
+* Without the owner's prior written consent,                                 *
+* no decompiling or reverse-engineering shall be allowed.                    *
+******************************************************************************
+
+<HPE-5130-ACC1>

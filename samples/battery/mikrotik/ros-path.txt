@@ -1,0 +1,5 @@
+#! vendor: mikrotik
+#! mode: config
+#! host: CCR2004-EDGE
+[admin@CCR2004-EDGE] > /ip address
+[admin@CCR2004-EDGE] /ip address> 

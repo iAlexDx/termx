@@ -1,0 +1,11 @@
+#! vendor: cisco
+#! mode: config
+#! host: N9K-LEAF1
+#! banner: SSH-2.0-OpenSSH_8.3
+#! note: NX-OS usa OpenSSH
+Cisco Nexus Operating System (NX-OS) Software
+TAC support: http://www.cisco.com/tac
+N9K-LEAF1# configure terminal
+Enter configuration commands, one per line. End with CNTL/Z.
+N9K-LEAF1(config)# interface ethernet1/1
+N9K-LEAF1(config-if)# 

@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { asCmdError } from "../../ipc/error";
 import {
-  ackSession, closeSession, openSession, resizeSession, writeSession,
+  ackSession, closeSession, openSession, orderedWriter, resizeSession, writeSession,
   type CloseReason, type Fingerprint, type OpenedSession, type SessionEvent, type Target,
 } from "../../ipc/session";
 import { useDialogs } from "../dialogs/Dialogs";
@@ -31,6 +31,8 @@ interface Props {
   onState: (patch: PaneState) => void;
   /** Atajos de la app que xterm.js no debe tragarse. */
   onShortcut: (e: KeyboardEvent) => boolean;
+  /** Multi-Exec en modo espejo: el teclado va a todos los destinos, no solo a este panel. */
+  mirror?: (data: string) => void;
 }
 
 const ACK_EVERY = 128 * 1024;
@@ -45,7 +47,7 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
  * Un panel = un xterm.js + una sesión SSH en Rust. El terminal (y su scrollback) vive
  * lo que vive el panel; la sesión se puede reabrir dentro con "Reconectar".
  */
-export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut }: Props) {
+export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror }: Props) {
   const dialogs = useDialogs();
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
@@ -54,8 +56,8 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
   const connectRef = useRef<() => void>(() => {});
-  const cbs = useRef({ onState, onShortcut, tr: t });
-  cbs.current = { onState, onShortcut, tr: t };
+  const cbs = useRef({ onState, onShortcut, tr: t, mirror });
+  cbs.current = { onState, onShortcut, tr: t, mirror };
   const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
 
   useEffect(() => {
@@ -82,6 +84,23 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       const lines: string[] = [];
       for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
       return lines.join("\n");
+    });
+    // Igual que el anterior: color de la primera celda de `needle` (pruebas del resaltado).
+    const devColor = devText
+      ? ((window as unknown as { __termxColors?: Map<HTMLElement, (n: string) => string | null> }).__termxColors ??= new Map())
+      : null;
+    devColor?.set(host.current!, (needle: string) => {
+      const b = term.buffer.active;
+      for (let i = b.length - 1; i >= 0; i--) {
+        const line = b.getLine(i);
+        const x = line?.translateToString(true).indexOf(needle) ?? -1;
+        if (line && x >= 0) {
+          const cell = line.getCell(x);
+          if (!cell) return null;
+          return cell.isFgDefault() ? "default" : `${cell.isFgPalette() ? "p" : "rgb"}${cell.getFgColor()}${cell.isBold() ? "b" : ""}`;
+        }
+      }
+      return null;
     });
     term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && cbs.current.onShortcut(e)));
 
@@ -196,14 +215,26 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
     };
     void connect();
 
+    // Una cola por sesión abierta: si se reconecta, la sesión nueva tiene la suya.
+    let writer: { id: number; write: (data: string) => void } | null = null;
     const input = term.onData((data) => {
-      if (sessionId.current !== null) void writeSession(sessionId.current, data);
-      else if (phase === "closed" && data === "\r") connectRef.current(); // Enter reconecta
+      const id = sessionId.current;
+      if (id !== null) {
+        if (cbs.current.mirror) { cbs.current.mirror(data); return; }
+        if (writer?.id !== id) writer = { id, write: orderedWriter((d) => writeSession(id, d)) };
+        writer.write(data);
+      } else if (phase === "closed" && data === "\r") connectRef.current(); // Enter reconecta
     });
     const resize = term.onResize(({ cols, rows }) => {
       if (sessionId.current !== null) void resizeSession(sessionId.current, cols, rows);
     });
-    const observer = new ResizeObserver(() => fit.fit());
+    // Una pestaña oculta (display: none) mide 0×0: ajustar ahí encogería el terminal y
+    // mandaría al equipo un PTY de pocas columnas (su salida llegaría partida). Se ajusta
+    // al volver a verse (efecto de `active`).
+    const observer = new ResizeObserver(() => {
+      const el = host.current;
+      if (el && el.offsetWidth > 0 && el.offsetHeight > 0) fit.fit();
+    });
     observer.observe(host.current!);
 
     return () => {
@@ -214,6 +245,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       resize.dispose();
       if (sessionId.current !== null) void closeSession(sessionId.current);
       devText?.delete(host.current!);
+      devColor?.delete(host.current!);
       webglRef.current = null;
       term.dispose();
     };
@@ -248,7 +280,8 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   }, [active, focused]);
 
   return (
-    <div className={`relative min-h-0 min-w-0 flex-1 ${focused ? "ring-1 ring-sky-700/60" : ""}`} onMouseDown={onFocus}>
+    <div className={`relative min-h-0 min-w-0 flex-1 ${focused ? (mirror ? "ring-2 ring-amber-500/70" : "ring-1 ring-sky-700/60") : ""}`}
+      onMouseDown={onFocus}>
       <div ref={host} className="h-full w-full p-1" />
       {closed && (
         <div className="absolute bottom-3 right-3 flex items-center gap-3 rounded border border-neutral-700 bg-neutral-900/95 px-3 py-2 text-sm shadow-lg">

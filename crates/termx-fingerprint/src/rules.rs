@@ -92,6 +92,8 @@ pub(crate) enum Family {
     SrosMd,
     RouterOs,
     FortiOs,
+    /// Controladora inalámbrica Cisco AireOS: `(Cisco Controller) >`.
+    CiscoWlc,
 }
 
 impl Family {
@@ -106,6 +108,7 @@ impl Family {
             Family::SrosClassic | Family::SrosMd => &[Vendor::Nokia],
             Family::RouterOs => &[Vendor::MikroTik],
             Family::FortiOs => &[Vendor::Fortinet],
+            Family::CiscoWlc => &[Vendor::Cisco],
         }
     }
 
@@ -215,6 +218,38 @@ static PROMPT_RULES: LazyLock<Vec<PromptRule>> = LazyLock::new(|| {
                 }
             },
         ),
+        // Linux sin usuario en el prompt (BusyBox/ash, Alpine): probe-01:~#  |  host:/etc$
+        r(
+            Family::Linux,
+            r"^(?P<host>[A-Za-z][\w.\-]*):(?:~|/)[^\s#$]*\s?(?P<sym>[$#])\s*$",
+            |c, _| {
+                if cap(c, "sym") == Some("#") {
+                    ExecMode::Privileged
+                } else {
+                    ExecMode::User
+                }
+            },
+        ),
+        // Prompt de dos líneas (Kali/zsh): la línea anterior es ┌──(user㉿host)-[~]
+        r(Family::Linux, r"^└─+(?P<sym>[$#])\s*$", |c, _| {
+            if cap(c, "sym") == Some("#") {
+                ExecMode::Privileged
+            } else {
+                ExecMode::User
+            }
+        }),
+        // Cisco AireOS (WLC): (Cisco Controller) >   |   (Cisco Controller) config>
+        r(
+            Family::CiscoWlc,
+            r"^\((?P<host>[^()]+)\)\s(?P<ctx>[\w\-]+)?>\s*$",
+            |c, _| {
+                if cap(c, "ctx").is_some() {
+                    ExecMode::Config
+                } else {
+                    ExecMode::User
+                }
+            },
+        ),
         // FortiGate: FGT60E #   |   FGT60E (interface) #   |   FGT60E $ (solo lectura)
         r(
             Family::FortiOs,
@@ -245,12 +280,15 @@ static PROMPT_RULES: LazyLock<Vec<PromptRule>> = LazyLock::new(|| {
             r"^\[(?P<host>[A-Za-z0-9][^\[\]\s@]*)\]\s*$",
             |_, _| ExecMode::Config,
         ),
-        // Cisco IOS/NX-OS, Aruba: Router>  |  Router#  |  Router(config-if)#
+        // Cisco IOS/NX-OS/ASA, IOS XR (RP/0/RSP0/CPU0:PE1#), Aruba AOS-CX y ArubaOS-Switch:
+        // Router>  |  Router#  |  Router(config-if)#  |  HP-2920(vlan-10)#  |  ProCurve(eth-A1)#
+        // Cualquier contexto entre paréntesis es configuración: Cisco usa (config-…) y
+        // ArubaOS-Switch (vlan-10), (eth-A1)…
         r(
             Family::CiscoLike,
-            r"^(?P<host>[A-Za-z0-9][\w.\-/:]*)(?:\((?P<ctx>[^()]+)\))?(?P<sym>[>#])\s*$",
+            r"^(?:RP/\d+/[\w]+/CPU\d+:)?(?P<host>[A-Za-z0-9][\w.\-/:]*)(?:\((?P<ctx>[^()]+)\))?(?P<sym>[>#])\s*$",
             |c, _| match (cap(c, "ctx"), cap(c, "sym")) {
-                (Some(ctx), _) if ctx.starts_with("config") => ExecMode::Config,
+                (Some(_), _) => ExecMode::Config,
                 (_, Some("#")) => ExecMode::Privileged,
                 _ => ExecMode::User,
             },
@@ -326,6 +364,12 @@ pub(crate) fn match_prompt(line: &str, prev: Option<&str>) -> Option<PromptMatch
                 }
                 _ => h.to_string(),
             });
+            let hostname = hostname.or_else(|| {
+                // Kali: ┌──(kali㉿kali)-[~]
+                let prev = prev?;
+                let (_, rest) = prev.split_once('㉿')?;
+                rest.split(')').next().map(str::to_string)
+            });
             PromptMatch {
                 family: rule.family,
                 mode: (rule.mode)(&c, prev),
@@ -349,15 +393,16 @@ static ERROR_RULES: LazyLock<Vec<ErrorRule>> = LazyLock::new(|| {
     };
     vec![
         r(
-            r"^\s*% Invalid input detected at '\^' marker",
+            r"^\s*(ERROR: )?% Invalid input detected at '\^' marker",
             Vendor::Cisco,
         ),
+        r(r#"^\s*% Ambiguous command:\s+""#, Vendor::Cisco),
         r(
-            r"^\s*Error: (Unrecognized command|Wrong parameter|Incomplete command) found at '\^' position",
+            r"^\s*Error:\s?(Unrecognized command|Wrong parameter|Incomplete command|Too many parameters|Ambiguous command) found at '\^' position",
             Vendor::Huawei,
         ),
         r(
-            r"^\s*% (Unrecognized command|Wrong parameter|Incomplete command) found at '\^' position",
+            r"^\s*% (Unrecognized command|Wrong parameter|Incomplete command|Too many parameters|Ambiguous command) found at '\^' position",
             Vendor::HpComware,
         ),
         r(r"^\s*(% )?Invalid input: ", Vendor::HpAruba),
@@ -365,13 +410,16 @@ static ERROR_RULES: LazyLock<Vec<ErrorRule>> = LazyLock::new(|| {
             r"^\s*(syntax error, expecting|unknown command\.|error: syntax error)",
             Vendor::Juniper,
         ),
-        r(r"^\s*(Error: Bad command\.|MINOR: CLI #\d+)", Vendor::Nokia),
+        r(
+            r"^\s*(Error: Bad command\.|MINOR: [A-Z_]+ #\d+)",
+            Vendor::Nokia,
+        ),
         r(
             r"(bad command name|syntax error|expected end of command) .*\(line \d+ column \d+\)",
             Vendor::MikroTik,
         ),
         r(
-            r"^\s*(Unknown action \d+|Command fail\. Return code -?\d+)",
+            r"^\s*(Unknown action \d+|Command fail\. Return code -?\d+|command parse error before ')",
             Vendor::Fortinet,
         ),
         r(
@@ -386,4 +434,66 @@ pub(crate) fn match_error(line: &str) -> Option<Vendor> {
         .iter()
         .find(|r| r.pattern.is_match(line))
         .map(|r| r.vendor)
+}
+
+// ──────────── Capa 2b: textos de bienvenida (MOTD), `show version` y avisos ────────────
+
+/// Frases que solo imprime un fabricante (o un par de ellos): el MOTD de login, la salida
+/// de `show version`/`display version` o el aviso al entrar en configuración. Cada regla
+/// da una lista de fabricantes; la familia del prompt elige dentro de ella.
+pub(crate) struct TextRule {
+    pattern: Regex,
+    pub vendors: &'static [Vendor],
+}
+
+static TEXT_RULES: LazyLock<Vec<TextRule>> = LazyLock::new(|| {
+    let r = |p: &str, vendors| TextRule {
+        pattern: Regex::new(p).expect("regex de texto válida"),
+        vendors,
+    };
+    use Vendor::*;
+    vec![
+        r(
+            r"Cisco (IOS|IOS XE|IOS XR|Nexus Operating System|Adaptive Security Appliance) Software|Cisco NX-OS|^Enter configuration commands, one per line\.",
+            &[Cisco],
+        ),
+        r(
+            r"Huawei Technologies|Huawei Versatile Routing Platform|^Enter system view, return user view with |^Info: The max number of VTY users",
+            &[Huawei],
+        ),
+        r(
+            r"New H3C Technologies|(HPE|H3C) Comware|Comware Software|^System View: return to User View with Ctrl\+Z",
+            &[HpComware],
+        ),
+        r(
+            r"ArubaOS-CX|ArubaOS-Switch|ProCurve|^(Aruba|HP) J[0-9A-Z]{4,6} |^Software revision [A-Z]{1,2}\.\d{2}\.",
+            &[HpAruba],
+        ),
+        // Copyright de HPE: Comware o Aruba según la familia del prompt.
+        r(
+            r"Hewlett Packard Enterprise Development LP",
+            &[HpComware, HpAruba],
+        ),
+        r(
+            r"^--- JUNOS \d|JUNOS (Software Release|Base OS)|^\{(master|backup|linecard|primary|secondary):\d+\}$|^Entering configuration mode$",
+            &[Juniper],
+        ),
+        r(
+            r"^TiMOS-|Nokia 7[0-9]{3} |SR OS Software|Copyright \(c\) Nokia|^INFO: CLI #\d+",
+            &[Nokia],
+        ),
+        r(r"MikroTik RouterOS", &[MikroTik]),
+        r(r"FortiGate|FortiOS|^current vf=", &[Fortinet]),
+        r(
+            r"^Welcome to (Ubuntu|Debian|Fedora|Alpine)|Debian GNU/Linux|Red Hat Enterprise Linux",
+            &[Linux],
+        ),
+    ]
+});
+
+pub(crate) fn match_text(line: &str) -> Option<&'static [Vendor]> {
+    TEXT_RULES
+        .iter()
+        .find(|r| r.pattern.is_match(line.trim()))
+        .map(|r| r.vendors)
 }

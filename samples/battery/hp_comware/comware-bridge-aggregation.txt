@@ -1,0 +1,6 @@
+#! vendor: hp_comware
+#! mode: config
+#! host: DC-SW-07
+#! banner: SSH-2.0-Comware-7.1.064
+[DC-SW-07]interface Bridge-Aggregation10
+[DC-SW-07-Bridge-Aggregation10]

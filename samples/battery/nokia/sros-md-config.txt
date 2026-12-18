@@ -1,0 +1,13 @@
+#! vendor: nokia
+#! mode: config
+#! host: PE-3
+[/]
+A:admin@PE-3# edit-config exclusive
+INFO: CLI #2060: Entering exclusive configuration mode
+INFO: CLI #2061: Uncommitted changes are discarded on configuration mode exit
+
+(ex)[/]
+A:admin@PE-3# configure router "Base"
+
+*(ex)[/configure router "Base"]
+A:admin@PE-3# 

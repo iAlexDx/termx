@@ -55,7 +55,8 @@ export function ConnectForm({ nodes, onConnect }: Props) {
     }
     onConnect(
       { kind: "quick", protocol, host: h, port, user: u, auth, legacy, log, jumpId: jumpId || undefined },
-      u ? `${u}@${h}` : h,
+      // Puerto en el título solo si no es el de siempre (varias sesiones al mismo host).
+      `${u ? `${u}@` : ""}${h}${port && port !== (protocol === "telnet" ? 23 : 22) ? `:${port}` : ""}`,
     );
   };
 

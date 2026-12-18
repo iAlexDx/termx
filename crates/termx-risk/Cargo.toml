@@ -1,0 +1,12 @@
+[package]
+name = "termx-risk"
+description = "Clasificación local de riesgo de comandos de red (Multi-Exec y copiloto IA)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Sin dependencias de TermX: lo usan Multi-Exec (termx-session) y la IA opcional (termx-ai).
+[dependencies]
+regex = { workspace = true }
+serde = { workspace = true }

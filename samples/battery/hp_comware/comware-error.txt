@@ -1,0 +1,8 @@
+#! vendor: hp_comware
+#! mode: user
+#! host: SW-COMWARE-3
+#! note: sin banner; el error con '%' decide frente a Huawei
+<SW-COMWARE-3>show version
+                ^
+ % Unrecognized command found at '^' position.
+<SW-COMWARE-3>

@@ -34,6 +34,8 @@ export interface Fingerprint {
   mode: string;
   hostname: string | null;
   confidence: number;
+  /** Capa que decidió el fabricante. */
+  vendorSource: "handshake" | "prompt" | "error_heuristic" | "manual" | null;
 }
 
 export type CloseReason = "exited" | "connectionLost" | "local";
@@ -86,3 +88,25 @@ export const ackSession = (id: SessionId, bytes: number) =>
   invoke<void>("ack_session", { id, bytes });
 
 export const closeSession = (id: SessionId) => invoke<void>("close_session", { id });
+
+/** Fija el fabricante de la sesión (capa 4 forzada). `null` = detección automática. */
+export const sessionSetVendor = (id: SessionId, vendor: string | null) =>
+  invoke<void>("session_set_vendor", { id, vendor });
+
+/**
+ * Escritura en orden. Cada `invoke` es asíncrono y Rust puede atender dos a la vez, así que
+ * dos pulsaciones seguidas podían llegar cambiadas de orden («interfaec»). Aquí solo hay una
+ * escritura en vuelo; lo que se teclea mientras tanto se junta y va en la siguiente.
+ */
+export function orderedWriter(send: (data: string) => Promise<unknown>): (data: string) => void {
+  let pending = "";
+  let busy = false;
+  const flush = () => {
+    if (busy || !pending) return;
+    const data = pending;
+    pending = "";
+    busy = true;
+    send(data).catch(() => {}).finally(() => { busy = false; flush(); });
+  };
+  return (data) => { pending += data; flush(); };
+}

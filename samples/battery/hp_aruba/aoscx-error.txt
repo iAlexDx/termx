@@ -1,0 +1,10 @@
+#! vendor: hp_aruba
+#! mode: config
+#! host: core-sw-01
+core-sw-01# show vlan
+...
+core-sw-01# sh int status
+            ^
+Invalid input: status
+core-sw-01# config
+core-sw-01(config)# 

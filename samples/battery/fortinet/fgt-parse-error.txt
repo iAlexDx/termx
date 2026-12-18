@@ -1,0 +1,7 @@
+#! vendor: fortinet
+#! mode: config
+#! host: FGT40F
+FGT40F (global) # set hostnam X
+command parse error before 'hostnam'
+Command fail. Return code -61
+FGT40F (global) # 
