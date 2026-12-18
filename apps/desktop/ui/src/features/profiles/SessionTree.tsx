@@ -1,3 +1,4 @@
+import { ChevronRight, Folder, FolderOpen, MoreHorizontal } from "lucide-react";
 import { useState, type DragEvent, type MouseEvent } from "react";
 import { profileDelete, profileDuplicate, profileMove, type ProfileNode } from "../../ipc/profiles";
 import { asCmdError } from "../../ipc/error";
@@ -85,18 +86,23 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
             onDoubleClick={() => !isFolder && onConnect(n.id)}
             onContextMenu={(e) => openMenu(e, n)}
             title={isFolder ? undefined : t("tree.sessionTip", { host: n.settings.host ?? t("tree.inheritedHost") })}
-            className={`group flex cursor-default select-none items-center gap-1.5 rounded px-1.5 py-1 text-sm hover:bg-neutral-800 ${dropTarget === n.id ? "bg-sky-900/50" : ""}`}
+            className={`group flex cursor-default select-none items-center gap-2 rounded-md px-1.5 py-1 text-[13px] text-ink-200 transition-colors hover:bg-ink-800/80 hover:text-ink-50 ${dropTarget === n.id ? "bg-brand-900/50 ring-1 ring-inset ring-brand-500/40" : ""}`}
             style={{ paddingLeft: 6 + depth * 14 }}
           >
-            <span className="w-3 text-[10px] text-neutral-500">{isFolder ? (open ? "▾" : "▸") : ""}</span>
+            <span className="grid w-3 place-items-center text-ink-500">
+              {isFolder && <ChevronRight size={12} aria-hidden className={`transition-transform ${open ? "rotate-90" : ""}`} />}
+            </span>
             {isFolder ? (
-              <span className="text-amber-400/80">▣</span>
+              open ? <FolderOpen size={15} aria-hidden className="shrink-0 text-amber-300/80" />
+                : <Folder size={15} aria-hidden className="shrink-0 text-amber-300/80" />
             ) : (
-              <span className="inline-block h-2 w-2 rounded-full" style={{ background: n.settings.color ?? (inherited(nodes, n.parent, "color")?.value as string | undefined) ?? "#525252" }} />
+              <span className="grid h-[15px] w-[15px] shrink-0 place-items-center">
+                <span className="h-2 w-2 rounded-full ring-2 ring-ink-900" style={{ background: n.settings.color ?? (inherited(nodes, n.parent, "color")?.value as string | undefined) ?? "#636d81" }} />
+              </span>
             )}
             <span className="flex-1 truncate">{n.name}</span>
-            <button className="hidden text-xs text-neutral-500 hover:text-neutral-200 group-hover:inline"
-              aria-label={t("tree.options")} onClick={(e) => openMenu(e, n)}>⋯</button>
+            <button className="hidden rounded-md p-0.5 text-ink-500 hover:bg-ink-700 hover:text-ink-100 group-hover:block"
+              aria-label={t("tree.options")} onClick={(e) => openMenu(e, n)}><MoreHorizontal size={14} aria-hidden /></button>
           </div>
           {isFolder && open && <ul>{render(n.id, depth + 1)}</ul>}
         </li>
@@ -104,7 +110,7 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
     });
 
   const item = (label: string, action: () => void, danger = false) => (
-    <button className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-neutral-700 ${danger ? "text-red-400" : ""}`}
+    <button className={`block w-full rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${danger ? "text-red-400 hover:bg-red-500/10" : "text-ink-200 hover:bg-ink-700/70 hover:text-ink-50"}`}
       onClick={() => { setMenu(null); action(); }}>{label}</button>
   );
 
@@ -117,19 +123,19 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
       onDragOver={(e) => { e.preventDefault(); setDropTarget("__root"); }}
       onDragLeave={() => setDropTarget(null)}
       onDrop={(e) => drop(e, null)}>
-      <div className="flex items-center justify-between px-2 py-2 text-xs uppercase tracking-wide text-neutral-500">
+      <div className="flex items-center justify-between px-4 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
         <span>{t("tree.title")}</span>
-        <span className="space-x-2 normal-case">
-          <button className="hover:text-neutral-200" title={t("tree.newFolderTip")}
+        <span className="flex gap-1 font-medium normal-case tracking-normal">
+          <button className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newFolderTip")}
             onClick={() => onEdit({ mode: "new", kind: "folder", parent: null })}>{t("tree.addFolder")}</button>
-          <button className="hover:text-neutral-200" title={t("tree.newSessionTip")}
+          <button className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newSessionTip")}
             onClick={() => onEdit({ mode: "new", kind: "session", parent: null })}>{t("tree.addSession")}</button>
         </span>
       </div>
       {error && <p className="px-2 text-xs text-red-400">{error}</p>}
-      <ul className={`min-h-0 flex-1 overflow-auto px-1 pb-4 ${dropTarget === "__root" ? "bg-sky-950/30" : ""}`}>
+      <ul className={`min-h-0 flex-1 overflow-auto px-2 pb-4 ${dropTarget === "__root" ? "bg-brand-950/30" : ""}`}>
         {nodes.length === 0 && (
-          <li className="px-2 py-4 text-xs text-neutral-500">
+          <li className="mx-1 mt-2 rounded-lg border border-dashed border-ink-700/80 px-3 py-4 text-xs leading-relaxed text-ink-500">
             {t("tree.empty")}
           </li>
         )}
@@ -137,7 +143,7 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
       </ul>
       {menu && (
         <div className="fixed inset-0 z-50" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}>
-          <div className="absolute min-w-44 rounded border border-neutral-700 bg-neutral-800 py-1 shadow-xl"
+          <div className="absolute min-w-48 rounded-lg border border-ink-700/80 bg-ink-800/95 p-1 shadow-xl shadow-black/50 backdrop-blur"
             style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()}>
             {menu.node?.kind === "session" && item(t("tree.connect"), () => onConnect(menu.node!.id))}
             {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: folderFor(menu.node) }))}

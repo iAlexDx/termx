@@ -1,15 +1,16 @@
 import { useEffect, type ReactNode } from "react";
+import { X } from "lucide-react";
 import { useT } from "../i18n";
 
+const btnBase =
+  "inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-400/60 disabled:pointer-events-none disabled:opacity-50";
+
 export const field =
-  "rounded bg-neutral-900 border border-neutral-700 px-2 py-1.5 text-sm outline-none focus:border-sky-500 placeholder:text-neutral-500";
+  "rounded-md bg-ink-950/60 border border-ink-700/80 px-2.5 py-1.5 text-sm text-ink-100 outline-none transition-colors hover:border-ink-600 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/25 placeholder:text-ink-500";
 export const input = `${field} w-full`;
-export const btn =
-  "rounded px-3 py-1.5 text-sm font-medium disabled:opacity-50 bg-neutral-800 hover:bg-neutral-700";
-export const btnPrimary =
-  "rounded px-3 py-1.5 text-sm font-medium disabled:opacity-50 bg-sky-600 hover:bg-sky-500";
-export const btnDanger =
-  "rounded px-3 py-1.5 text-sm font-medium disabled:opacity-50 bg-red-700 hover:bg-red-600";
+export const btn = `${btnBase} bg-ink-800 text-ink-100 ring-1 ring-inset ring-white/5 hover:bg-ink-700`;
+export const btnPrimary = `${btnBase} bg-brand-600 text-white shadow-sm shadow-brand-950/50 ring-1 ring-inset ring-white/10 hover:bg-brand-500`;
+export const btnDanger = `${btnBase} bg-red-600/90 text-white ring-1 ring-inset ring-white/10 hover:bg-red-500`;
 
 interface ModalProps {
   title: string;
@@ -32,13 +33,16 @@ export function Modal({ title, onClose, children, wide }: ModalProps) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/60 pt-20"
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-ink-950/70 pt-20 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-label={title}
-        className={`max-h-[80vh] overflow-auto rounded-lg border border-neutral-700 bg-neutral-900 p-4 shadow-2xl ${wide ? "w-[44rem]" : "w-[26rem]"}`}>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold">{title}</h2>
-          <button onClick={onClose} aria-label={t("common.close")} className="text-neutral-500 hover:text-neutral-200">×</button>
+        className={`max-h-[80vh] overflow-auto rounded-xl border border-ink-700/70 bg-ink-900 p-5 shadow-2xl shadow-black/60 ring-1 ring-white/[0.03] ${wide ? "w-[44rem]" : "w-[26rem]"}`}>
+        <div className="-mx-5 -mt-1 mb-4 flex items-center justify-between border-b border-ink-800 px-5 pb-3">
+          <h2 className="text-[15px] font-semibold tracking-tight text-ink-50">{title}</h2>
+          <button onClick={onClose} aria-label={t("common.close")}
+            className="-mr-1.5 grid h-7 w-7 place-items-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100">
+            <X size={16} aria-hidden />
+          </button>
         </div>
         {children}
       </div>
@@ -49,9 +53,9 @@ export function Modal({ title, onClose, children, wide }: ModalProps) {
 export function Label({ text, children, hint }: { text: string; children: ReactNode; hint?: string }) {
   return (
     <label className="block space-y-1 text-sm">
-      <span className="text-neutral-400">{text}</span>
+      <span className="text-[13px] font-medium text-ink-300">{text}</span>
       {children}
-      {hint && <span className="block text-xs text-neutral-500">{hint}</span>}
+      {hint && <span className="block text-xs text-ink-500">{hint}</span>}
     </label>
   );
 }

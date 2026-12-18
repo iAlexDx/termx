@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 // Multi-Exec: el mismo comando a varias sesiones, o el teclado en espejo. Antes de enviar,
 // Rust (termx-session::multiexec) avisa de sesiones en modo configuración, fabricantes
 // mezclados, sintaxis de otro fabricante y comandos que cambian la configuración o destruyen.
@@ -109,40 +110,40 @@ export function MultiExecBar({ sessions, targets, onTargets, mirror, onMirror, o
 
   const warnings = assessment?.warnings ?? [];
   return (
-    <div className="border-t border-neutral-800 bg-neutral-900 px-2 py-1.5 text-xs" data-testid="multiexec-bar" aria-label={t("multiexec.title")}>
+    <div className="border-t border-ink-800/80 bg-ink-900 px-3 py-2 text-xs" data-testid="multiexec-bar" aria-label={t("multiexec.title")}>
       <div className="mb-1 flex flex-wrap items-center gap-1">
-        <span className="mr-1 font-semibold text-sky-300">{t("multiexec.title")}</span>
-        <span className="text-neutral-500">{t("multiexec.targets")}:</span>
-        {sessions.length === 0 && <span className="text-neutral-500">{t("multiexec.noSessions")}</span>}
+        <span className="mr-1 font-semibold text-brand-300">{t("multiexec.title")}</span>
+        <span className="text-ink-500">{t("multiexec.targets")}:</span>
+        {sessions.length === 0 && <span className="text-ink-500">{t("multiexec.noSessions")}</span>}
         {sessions.map((s) => (
           <label key={s.key} data-testid={`mx-target-${s.name}`}
-            className={`flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 ${targets.includes(s.key) ? "border-sky-600 bg-sky-950/40" : "border-neutral-700"}`}>
+            className={`flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 ${targets.includes(s.key) ? "border-brand-600 bg-brand-950/40" : "border-ink-700"}`}>
             <input type="checkbox" checked={targets.includes(s.key)} onChange={() => toggle(s.key)} />
             <span className="max-w-40 truncate">{s.name}</span>
             <VendorBadge fp={s.fingerprint} forced={s.forced} />
           </label>
         ))}
-        <button className="px-1 text-neutral-400 hover:text-neutral-100" onClick={() => onTargets(sessions.map((s) => s.key))}>{t("multiexec.all")}</button>
-        <button className="px-1 text-neutral-400 hover:text-neutral-100" onClick={() => onTargets([])}>{t("multiexec.none")}</button>
+        <button className="px-1 text-ink-400 hover:text-ink-100" onClick={() => onTargets(sessions.map((s) => s.key))}>{t("multiexec.all")}</button>
+        <button className="px-1 text-ink-400 hover:text-ink-100" onClick={() => onTargets([])}>{t("multiexec.none")}</button>
         <span className="flex-1" />
-        <label className="flex items-center gap-1 text-neutral-300" title={t("multiexec.mirrorTip")}>
+        <label className="flex items-center gap-1 text-ink-300" title={t("multiexec.mirrorTip")}>
           <input type="checkbox" checked={mirror} onChange={(e) => onMirror(e.target.checked)} data-testid="mx-mirror" />
           {t("multiexec.mirror")}
         </label>
-        <button onClick={onClose} aria-label={t("multiexec.close")} className="ml-2 text-neutral-500 hover:text-neutral-200">×</button>
+        <button onClick={onClose} aria-label={t("multiexec.close")} className="ml-2 grid h-6 w-6 place-items-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100"><X size={15} aria-hidden /></button>
       </div>
       {!mirror ? (
         <div className="flex items-start gap-2">
           <textarea rows={Math.min(4, Math.max(1, command.split("\n").length))} value={command}
             onChange={(e) => setCommand(e.target.value)} onKeyDown={onKey} spellCheck={false}
             placeholder={t("multiexec.placeholder", { n: ids.length })} data-testid="mx-command"
-            className="min-w-0 flex-1 resize-none rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-xs outline-none focus:border-sky-500" />
+            className="min-w-0 flex-1 resize-none rounded-md border border-ink-700 bg-ink-950 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500" />
           <button className={`${btnPrimary} py-1 text-xs`} disabled={!command.trim() || !ids.length} onClick={() => void send()}>
             {t("multiexec.send")}
           </button>
         </div>
       ) : (
-        <p className="rounded bg-amber-500/10 px-2 py-1 text-amber-300">{t("multiexec.mirrorOn", { n: ids.length })}</p>
+        <p className="rounded-md bg-amber-500/10 px-2 py-1 text-amber-300">{t("multiexec.mirrorOn", { n: ids.length })}</p>
       )}
       {warnings.length > 0 && (
         <ul className="mt-1 space-y-0.5" data-testid="mx-warnings">

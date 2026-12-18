@@ -1,4 +1,41 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * Sistema visual de TermX.
+ * - ink: grises fríos (fondos, bordes y texto). 950 = fondo del terminal, 900 = paneles.
+ * - brand: acento violeta-índigo (acciones principales, foco, estado activo).
+ * Rojo, ámbar y verde se quedan como colores de estado (error, aviso, ok).
+ */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --color-ink-50: #f4f6fa;
+  --color-ink-100: #e6e9f0;
+  --color-ink-200: #cdd2dd;
+  --color-ink-300: #a9b1c1;
+  --color-ink-400: #8590a3;
+  --color-ink-500: #636d81;
+  --color-ink-600: #495165;
+  --color-ink-700: #333a4b;
+  --color-ink-800: #232836;
+  --color-ink-900: #161a24;
+  --color-ink-950: #0d1017;
+
+  --color-brand-50: #f0f0ff;
+  --color-brand-100: #e2e1ff;
+  --color-brand-200: #c9c7ff;
+  --color-brand-300: #a9a5ff;
+  --color-brand-400: #8b85ff;
+  --color-brand-500: #7065fb;
+  --color-brand-600: #5d50ef;
+  --color-brand-700: #4c3fd2;
+  --color-brand-800: #3c33a6;
+  --color-brand-900: #2d2878;
+  --color-brand-950: #1a1847;
+}
 
 html,
 body,
@@ -9,16 +46,103 @@ body,
 
 :root {
   color-scheme: dark;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-brand-500) 45%, transparent);
+}
+
+/* Barras de desplazamiento finas y discretas (WebKitGTK/WebView2). */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-ink-700);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-ink-600);
+}
+
+/* Casillas propias: WebKitGTK las pinta como cuadros blancos nativos. */
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--color-ink-600);
+  border-radius: 4px;
+  background: var(--color-ink-950) center / 11px no-repeat;
+  transition: background-color 0.12s, border-color 0.12s;
+  cursor: pointer;
+}
+input[type="radio"] {
+  border-radius: 999px;
+}
+input[type="checkbox"]:hover,
+input[type="radio"]:hover {
+  border-color: var(--color-ink-500);
+}
+input[type="checkbox"]:checked {
+  background-color: var(--color-brand-600);
+  border-color: var(--color-brand-500);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-5' stroke='white' stroke-width='1.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+input[type="radio"]:checked {
+  border-color: var(--color-brand-500);
+  background-image: radial-gradient(circle, var(--color-brand-400) 0 3.5px, transparent 4px);
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-brand-400) 60%, transparent);
+  outline-offset: 2px;
+}
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Sin flechas en los campos numéricos (puertos, baudios). */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 /* WebKitGTK pinta los <select> nativos en claro e ignora el color del texto. */
 select {
   appearance: none;
   -webkit-appearance: none;
-  background-color: #171717;
-  color: #e5e5e5;
+  background-color: var(--color-ink-900);
+  color: var(--color-ink-100);
   padding-right: 1.75rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23a3a3a3'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238590a3' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.6rem center;
+}
+
+/* El terminal ocupa su panel con un margen interior del mismo color de fondo. */
+.xterm {
+  padding: 6px 4px 4px 10px;
+}
+.xterm .xterm-viewport {
+  background-color: transparent !important;
 }

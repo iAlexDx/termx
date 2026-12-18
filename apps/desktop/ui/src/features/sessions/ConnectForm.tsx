@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { field, input } from "../../components/ui";
+import { Zap } from "lucide-react";
+import { btnPrimary, field, input } from "../../components/ui";
 import { DEFAULT_SERIAL, type ProfileNode, type Protocol, type SerialSettings } from "../../ipc/profiles";
 import type { Auth, Target } from "../../ipc/session";
 import { useT } from "../../i18n";
@@ -61,15 +62,23 @@ export function ConnectForm({ nodes, onConnect }: Props) {
   };
 
   return (
-    <form onSubmit={submit} className="mx-auto mt-12 w-full max-w-md space-y-3">
-      <h1 className="text-lg font-semibold">{t("quick.title")}</h1>
-      <p className="text-xs text-neutral-500">
-        {t("quick.hint", { key: shortcutHint("palette") })}
-      </p>
-      <div role="radiogroup" aria-label={t("quick.protocol")} className="flex rounded border border-neutral-700 p-0.5 text-sm">
+    <div className="h-full overflow-auto bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,color-mix(in_srgb,var(--color-brand-900)_35%,transparent),transparent)]">
+    <form onSubmit={submit} className="mx-auto my-14 w-full max-w-md space-y-3.5 rounded-2xl border border-ink-800 bg-ink-900/80 p-6 shadow-2xl shadow-black/40 backdrop-blur">
+      <div className="mb-1 flex items-start gap-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-500/15 text-brand-300 ring-1 ring-inset ring-brand-400/20">
+          <Zap size={20} aria-hidden />
+        </span>
+        <div className="space-y-1">
+          <h1 className="text-lg font-semibold tracking-tight text-ink-50">{t("quick.title")}</h1>
+          <p className="text-xs leading-relaxed text-ink-400">
+            {t("quick.hint", { key: shortcutHint("palette") })}
+          </p>
+        </div>
+      </div>
+      <div role="radiogroup" aria-label={t("quick.protocol")} className="flex gap-1 rounded-lg bg-ink-950/70 p-1 text-sm ring-1 ring-inset ring-ink-800">
         {PROTOCOLS.map((p) => (
           <button key={p} type="button" role="radio" aria-checked={protocol === p} onClick={() => pick(p)}
-            className={`flex-1 rounded py-1 ${protocol === p ? "bg-sky-700 text-white" : "text-neutral-400 hover:text-neutral-200"}`}>
+            className={`flex-1 rounded-md py-1.5 font-medium transition-colors ${protocol === p ? "bg-ink-700/80 text-ink-50 shadow-sm ring-1 ring-inset ring-white/5" : "text-ink-400 hover:text-ink-200"}`}>
             {t(`protocols.${p}`)}
           </button>
         ))}
@@ -105,28 +114,28 @@ export function ConnectForm({ nodes, onConnect }: Props) {
               placeholder={protocol === "ssh" ? t("quick.password") : t("quick.passwordOptional")} />
           )}
           <label className="block space-y-1 text-sm">
-            <span className="text-neutral-400">{t("quick.jump")}</span>
+            <span className="text-[13px] font-medium text-ink-300">{t("quick.jump")}</span>
             <select className={`${field} w-full`} value={jumpId} onChange={(e) => setJumpId(e.target.value)}>
               <option value="">{t("quick.jumpNone")}</option>
               {bastions.map((b) => <option key={b.id} value={b.id}>{b.name}{b.settings.host ? ` · ${b.settings.host}` : ""}</option>)}
             </select>
           </label>
           {protocol === "ssh" && (
-            <label className="flex items-center gap-2 text-sm text-neutral-400">
+            <label className="flex items-center gap-2 text-sm text-ink-400">
               <input type="checkbox" checked={legacy} onChange={(e) => setLegacy(e.target.checked)} />
               {t("quick.legacy")}
             </label>
           )}
         </>
       )}
-      <label className="flex items-center gap-2 text-sm text-neutral-400">
+      <label className="flex items-center gap-2 text-sm text-ink-400">
         <input type="checkbox" checked={log} onChange={(e) => setLog(e.target.checked)} />
         {t("quick.log")}
       </label>
-      <button type="submit"
-        className="w-full rounded bg-sky-600 py-1.5 text-sm font-medium hover:bg-sky-500">
+      <button type="submit" className={`${btnPrimary} w-full py-2`}>
         {t("quick.connect")}
       </button>
     </form>
+    </div>
   );
 }

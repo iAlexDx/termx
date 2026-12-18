@@ -12,6 +12,7 @@ const es = {
     none: "ninguno",
   },
   app: {
+    search: "Buscar…",
     searchHint: "Buscar sesión o acción",
     vaultOpen: "Bóveda abierta",
     vaultLocked: "Bóveda bloqueada",

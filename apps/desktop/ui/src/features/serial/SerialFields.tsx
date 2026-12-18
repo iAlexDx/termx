@@ -30,7 +30,7 @@ export function SerialFields({ value, onChange, required }: Props) {
           <datalist id="termx-serial-ports">
             {(ports ?? []).map((p) => <option key={p.name} value={p.name}>{p.description}</option>)}
           </datalist>
-          <button type="button" className="shrink-0 rounded bg-neutral-800 px-2 text-xs hover:bg-neutral-700"
+          <button type="button" className="shrink-0 rounded-md bg-ink-800 px-2 text-xs hover:bg-ink-700"
             onClick={refresh} title={t("serial.refresh")}>↻</button>
         </div>
       </Label>

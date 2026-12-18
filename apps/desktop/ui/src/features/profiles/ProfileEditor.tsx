@@ -144,7 +144,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
   return (
     <Modal title={title} onClose={onClose} wide>
       <form onSubmit={submit} className="space-y-3">
-        <p className="text-xs text-neutral-500">
+        <p className="text-xs text-ink-500">
           {parentName ? t("editor.inside", { name: parentName }) : t("editor.atRoot")}
           {t("editor.inheritNote")}
           {kind === "folder" ? t("editor.inheritNoteFolder") : "."}
@@ -168,8 +168,8 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
           </Label>
         </div>
         {isSerial && (kind === "session" || protocol === "serial") && (
-          <fieldset className="rounded border border-neutral-800 p-3">
-            <legend className="px-1 text-xs text-neutral-400">{t("editor.serialSection")}</legend>
+          <fieldset className="rounded-md border border-ink-800 p-3">
+            <legend className="px-1 text-xs text-ink-400">{t("editor.serialSection")}</legend>
             <SerialFields value={serial} onChange={setSerial} required={kind === "session"} />
           </fieldset>
         )}
@@ -245,13 +245,13 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
           </Label>
           <Label text={t("editor.color")}>
             <div className="flex gap-2">
-              <input type="color" className="h-8 w-10 rounded bg-transparent" value={color || "#525252"} onChange={(e) => setColor(e.target.value)} />
+              <input type="color" className="h-8 w-10 rounded-md bg-transparent" value={color || "#525252"} onChange={(e) => setColor(e.target.value)} />
               <input className={input} value={color} onChange={(e) => setColor(e.target.value)} placeholder={inh("color", (v) => v, t("common.none"))} />
             </div>
           </Label>
         </div>
         {vendor && (
-          <label className="flex items-center gap-2 text-sm text-neutral-400">
+          <label className="flex items-center gap-2 text-sm text-ink-400">
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
             {t("editor.force")}
           </label>
@@ -259,7 +259,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
         {effProtocol === "ssh" && (
           <div className="space-y-2">
             <div className="flex items-center gap-3 text-sm">
-              <span className="text-neutral-400">{t("editor.tunnels")}</span>
+              <span className="text-ink-400">{t("editor.tunnels")}</span>
               <select className={field} aria-label={t("editor.tunnels")} value={tunnelMode} onChange={(e) => {
                 const m = e.target.value as TunnelMode;
                 setTunnelMode(m);
@@ -272,13 +272,13 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
                 <option value="none">{t("editor.tunnelsNone")}</option>
               </select>
               {tunnelMode === "own" && (
-                <button type="button" className="text-xs text-sky-400 hover:text-sky-300"
+                <button type="button" className="text-xs text-brand-400 hover:text-brand-300"
                   onClick={() => setTunnels([...tunnels, { ...EMPTY_TUNNEL }])}>{t("editor.addTunnel")}</button>
               )}
             </div>
             {tunnelMode === "own" && tunnels.map((tn, i) => (
               <TunnelRow key={i} value={tn} onChange={(v) => setTunnels(tunnels.map((x, j) => (j === i ? v : x)))}
-                action={<button type="button" aria-label={t("common.delete")} className="px-1 text-neutral-500 hover:text-red-400"
+                action={<button type="button" aria-label={t("common.delete")} className="px-1 text-ink-500 hover:text-red-400"
                   onClick={() => setTunnels(tunnels.filter((_, j) => j !== i))}>×</button>} />
             ))}
           </div>

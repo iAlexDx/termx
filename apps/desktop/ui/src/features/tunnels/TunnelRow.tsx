@@ -30,16 +30,16 @@ export function TunnelRow({ value, onChange, action }: Props) {
         </select>
         <input aria-label={t("tunnels.bindAddr")} className={`${field} w-28`} placeholder="127.0.0.1"
           value={value.bindAddr} onChange={(e) => set("bindAddr", e.target.value.trim())} />
-        <span className="text-neutral-500">:</span>
+        <span className="text-ink-500">:</span>
         <input aria-label={t("tunnels.bindPort")} className={`${field} w-20`} type="number" min={0} max={65535}
           placeholder={t("tunnels.bindPort")} value={value.bindPort || ""} required={value.kind !== "remote"}
           onChange={(e) => set("bindPort", num(e.target.value))} />
         {value.kind !== "dynamic" && (
           <>
-            <span className="text-neutral-500">→</span>
+            <span className="text-ink-500">→</span>
             <input aria-label={t("tunnels.destHost")} className={`${field} min-w-0 flex-1`} placeholder={t("tunnels.destHost")}
               value={value.destHost} required onChange={(e) => set("destHost", e.target.value.trim())} />
-            <span className="text-neutral-500">:</span>
+            <span className="text-ink-500">:</span>
             <input aria-label={t("tunnels.destPort")} className={`${field} w-20`} type="number" min={1} max={65535}
               placeholder={t("tunnels.destPort")} value={value.destPort || ""} required
               onChange={(e) => set("destPort", num(e.target.value))} />
@@ -48,7 +48,7 @@ export function TunnelRow({ value, onChange, action }: Props) {
         {value.kind === "dynamic" && <span className="flex-1" />}
         {action}
       </div>
-      <p className="text-xs text-neutral-500">{t(help[value.kind])}</p>
+      <p className="text-xs text-ink-500">{t(help[value.kind])}</p>
       {isPublic(value.bindAddr) && (
         <p className="text-xs text-amber-400">{t("tunnels.publicWarning", { addr: value.bindAddr })}</p>
       )}

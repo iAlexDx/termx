@@ -12,6 +12,7 @@ const en: Messages = {
     none: "none",
   },
   app: {
+    search: "Search…",
     searchHint: "Search a session or action",
     vaultOpen: "Vault unlocked",
     vaultLocked: "Vault locked",

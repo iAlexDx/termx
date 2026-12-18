@@ -69,7 +69,7 @@ export function DialogsProvider({ children, onVaultChanged }: { children: ReactN
       )}
       {active?.kind === "confirm" && (
         <Modal title={active.title} onClose={() => { active.resolve(false); pop(); }}>
-          <p className="mb-4 whitespace-pre-line text-sm text-neutral-300">{active.message}</p>
+          <p className="mb-4 whitespace-pre-line text-sm text-ink-300">{active.message}</p>
           <div className="flex justify-end gap-2">
             <button className={btn} onClick={() => { active.resolve(false); pop(); }}>{t("common.cancel")}</button>
             <button className={active.opts?.danger ? btnDanger : btnPrimary} autoFocus={!active.opts?.danger}
@@ -96,7 +96,7 @@ function PromptDialog({ opts, onDone }: { opts: PromptOptions; onDone: (v: strin
     <Modal title={opts.title} onClose={() => onDone(null)}>
       <form onSubmit={submit} className="space-y-3">
         <label className="block space-y-1 text-sm">
-          <span className="text-neutral-400">{opts.label}</span>
+          <span className="text-ink-400">{opts.label}</span>
           <input className={input} autoFocus type={opts.secret ? "password" : "text"} value={value}
             onChange={(e) => setValue(e.target.value)} />
         </label>

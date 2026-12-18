@@ -23,20 +23,20 @@ export function SnippetBar({ snippets, vendor, canSend, onSend, onEdit }: BarPro
   const t = useT();
   const shown = snippets.filter((s) => appliesTo(s, vendor));
   return (
-    <div className="flex items-center gap-1 overflow-x-auto border-t border-neutral-800 bg-neutral-900/80 px-2 py-1 text-xs"
+    <div className="flex items-center gap-1 overflow-x-auto border-t border-ink-800/80 bg-ink-900 px-3 py-1.5 text-xs"
       aria-label={t("snippets.title")} data-testid="snippet-bar">
-      <span className="mr-1 shrink-0 text-neutral-500">{t("snippets.title")}</span>
-      {snippets.length === 0 && <span className="shrink-0 text-neutral-500">{t("snippets.empty")}</span>}
+      <span className="mr-1.5 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-ink-500">{t("snippets.title")}</span>
+      {snippets.length === 0 && <span className="shrink-0 text-ink-500">{t("snippets.empty")}</span>}
       {shown.map((s) => (
         <button key={s.id} disabled={!canSend}
           title={`${s.text}\n\n${canSend ? t("snippets.tip") : t("snippets.noSession")}`}
           onClick={() => onSend(s)}
           onContextMenu={(e) => { e.preventDefault(); onEdit(s); }}
-          className="shrink-0 rounded border border-neutral-700 px-2 py-0.5 text-neutral-300 hover:border-sky-600 hover:text-neutral-100 disabled:opacity-50">
+          className="shrink-0 rounded-full border border-ink-700/80 bg-ink-800/50 px-2.5 py-0.5 text-ink-200 transition-colors hover:border-brand-500/70 hover:bg-brand-500/10 hover:text-ink-50 disabled:opacity-50">
           {s.name}
         </button>
       ))}
-      <button onClick={() => onEdit(null)} className="shrink-0 rounded px-2 py-0.5 text-neutral-500 hover:text-neutral-200">
+      <button onClick={() => onEdit(null)} className="shrink-0 rounded-full px-2 py-0.5 text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-200">
         {t("snippets.add")}
       </button>
     </div>
@@ -90,12 +90,12 @@ export function SnippetEditor({ snippet, onClose, onSaved }: EditorProps) {
           <textarea className={`${input} h-32 font-mono`} required spellCheck={false} value={form.text}
             onChange={(e) => set("text", e.target.value)} />
         </Label>
-        <label className="flex items-center gap-2 text-sm text-neutral-300">
+        <label className="flex items-center gap-2 text-sm text-ink-300">
           <input type="checkbox" checked={form.sendEnter} onChange={(e) => set("sendEnter", e.target.checked)} />
           {t("snippets.sendEnter")}
         </label>
         <fieldset className="text-sm">
-          <legend className="mb-1 text-neutral-400">{t("snippets.vendors")}</legend>
+          <legend className="mb-1 text-ink-400">{t("snippets.vendors")}</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={form.vendors.length === 0} onChange={() => set("vendors", [])} />

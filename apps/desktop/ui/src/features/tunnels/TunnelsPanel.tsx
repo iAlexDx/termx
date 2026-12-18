@@ -70,23 +70,23 @@ export function TunnelsPanel({ sessionId, notSsh, onClose, onCount }: Props) {
   return (
     <Modal title={t("tunnels.title")} onClose={onClose} wide>
       {sessionId === null ? (
-        <p className="text-sm text-neutral-400">{notSsh ? t("tunnels.notSsh") : t("tunnels.noSession")}</p>
+        <p className="text-sm text-ink-400">{notSsh ? t("tunnels.notSsh") : t("tunnels.noSession")}</p>
       ) : (
         <div className="space-y-4">
           <ul className="space-y-1 text-sm" data-testid="tunnel-list">
-            {items.length === 0 && <li className="text-neutral-500">{t("tunnels.empty")}</li>}
+            {items.length === 0 && <li className="text-ink-500">{t("tunnels.empty")}</li>}
             {items.map((x) => (
-              <li key={x.id} className="flex items-center gap-3 rounded border border-neutral-800 px-3 py-1.5">
+              <li key={x.id} className="flex items-center gap-3 rounded-md border border-ink-800 px-3 py-1.5">
                 <span className="font-mono">{tunnelText(x)}</span>
-                {x.fromProfile && <span className="rounded bg-neutral-800 px-1.5 text-xs text-neutral-400">{t("tunnels.fromProfile")}</span>}
-                <span className="flex-1 text-right text-xs text-neutral-500">
+                {x.fromProfile && <span className="rounded-md bg-ink-800 px-1.5 text-xs text-ink-400">{t("tunnels.fromProfile")}</span>}
+                <span className="flex-1 text-right text-xs text-ink-500">
                   {t("tunnels.stats", { active: x.active, total: x.total, out: formatBytes(x.bytesOut), in: formatBytes(x.bytesIn) })}
                 </span>
-                <button onClick={() => void remove(x.id)} className="text-xs text-neutral-400 hover:text-red-400">{t("tunnels.remove")}</button>
+                <button onClick={() => void remove(x.id)} className="text-xs text-ink-400 hover:text-red-400">{t("tunnels.remove")}</button>
               </li>
             ))}
           </ul>
-          <form onSubmit={add} className="space-y-2 border-t border-neutral-800 pt-3">
+          <form onSubmit={add} className="space-y-2 border-t border-ink-800 pt-3">
             <TunnelRow value={draft} onChange={setDraft}
               action={<button className={btnPrimary} disabled={busy}>{t("tunnels.add")}</button>} />
             {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
