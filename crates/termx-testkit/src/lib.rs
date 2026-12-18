@@ -86,6 +86,21 @@ impl Device {
         if cmd.is_empty() {
             return (String::new(), false);
         }
+        // `flood <KiB>`: volcado grande para probar backpressure y rendimiento.
+        if let Some(kib) = cmd
+            .strip_prefix("flood ")
+            .and_then(|n| n.trim().parse::<usize>().ok())
+        {
+            let line = format!(
+                "{:<79}\r\n",
+                "interface GigabitEthernet0/0/1 description uplink"
+            );
+            let mut out = String::with_capacity(kib * 1024 + 81);
+            while out.len() < kib * 1024 {
+                out.push_str(&line);
+            }
+            return (out, false);
+        }
         let p = self.persona;
         let next = match (p, cmd) {
             (_, "exit" | "quit" | "logout" | "/quit") if self.level == 0 => {
@@ -234,12 +249,26 @@ impl russh::server::Handler for Handler {
 
 /// Arranca el simulador en `127.0.0.1:port` (0 = puerto libre). Devuelve el puerto real.
 pub async fn spawn(persona: Persona, port: u16) -> anyhow::Result<u16> {
+    spawn_with_key(persona, port, random_host_key()?).await
+}
+
+/// Llave de host Ed25519 nueva.
+pub fn random_host_key() -> anyhow::Result<russh::keys::PrivateKey> {
+    Ok(russh::keys::PrivateKey::random(
+        &mut rand::rng(),
+        russh::keys::Algorithm::Ed25519,
+    )?)
+}
+
+/// Como [`spawn`], con una llave de host fija (tests de `known_hosts`).
+pub async fn spawn_with_key(
+    persona: Persona,
+    port: u16,
+    host_key: russh::keys::PrivateKey,
+) -> anyhow::Result<u16> {
     let config = Arc::new(russh::server::Config {
         server_id: SshId::Standard(persona.banner().into()),
-        keys: vec![russh::keys::PrivateKey::random(
-            &mut rand::rng(),
-            russh::keys::Algorithm::Ed25519,
-        )?],
+        keys: vec![host_key],
         auth_rejection_time: std::time::Duration::from_millis(0),
         auth_rejection_time_initial: Some(std::time::Duration::from_millis(0)),
         ..Default::default()

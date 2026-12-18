@@ -1,0 +1,167 @@
+use super::*;
+
+fn temp_path() -> PathBuf {
+    std::env::temp_dir()
+        .join(format!(
+            "termx-vault-{}-{}",
+            std::process::id(),
+            hex(&random_bytes::<6>())
+        ))
+        .join("vault.json")
+}
+
+fn pw(label: &str, password: &str) -> CredentialInput {
+    CredentialInput {
+        label: label.into(),
+        username: Some("admin".into()),
+        note: None,
+        secret: Secret::password(password),
+    }
+}
+
+#[test]
+fn create_insert_reopen() {
+    let path = temp_path();
+    let mut v = Vault::create(&path, "maestra", KdfParams::fast_insecure()).unwrap();
+    let id = v.insert(pw("core", "s3creto")).unwrap();
+    let key_id = v
+        .insert(CredentialInput {
+            label: "llave lab".into(),
+            username: None,
+            note: Some("ssh-ed25519 SHA256:abc".into()),
+            secret: Secret::private_key("-----BEGIN OPENSSH PRIVATE KEY-----", Some("".into())),
+        })
+        .unwrap();
+    drop(v);
+
+    let v = Vault::open(&path, "maestra").unwrap();
+    let list = v.list();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].label, "core", "ordenado por etiqueta");
+    match &v.get(&id).unwrap().secret {
+        Secret::Password { password } => assert_eq!(password.as_str(), "s3creto"),
+        other => panic!("{other:?}"),
+    }
+    match &v.get(&key_id).unwrap().secret {
+        Secret::PrivateKey { passphrase, .. } => {
+            assert!(passphrase.is_none(), "passphrase vacía = ninguna")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn file_never_contains_plaintext() {
+    let path = temp_path();
+    let mut v = Vault::create(&path, "maestra", KdfParams::fast_insecure()).unwrap();
+    v.insert(pw("router-core-01", "SuperSecreto123")).unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("SuperSecreto123"));
+    assert!(
+        !raw.contains("router-core-01"),
+        "las etiquetas también van cifradas"
+    );
+    assert!(raw.contains("argon2id"));
+}
+
+#[test]
+fn wrong_password_and_tampering_fail() {
+    let path = temp_path();
+    let mut v = Vault::create(&path, "maestra", KdfParams::fast_insecure()).unwrap();
+    v.insert(pw("a", "b")).unwrap();
+    drop(v);
+    assert!(matches!(
+        Vault::open(&path, "otra"),
+        Err(VaultError::WrongPassword)
+    ));
+
+    // Bajar el coste de Argon2 en la cabecera invalida el archivo (va en el AAD).
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let tampered = raw.replace("\"iterations\": 1", "\"iterations\": 2");
+    assert_ne!(raw, tampered);
+    std::fs::write(&path, tampered).unwrap();
+    assert!(matches!(
+        Vault::open(&path, "maestra"),
+        Err(VaultError::WrongPassword)
+    ));
+}
+
+#[test]
+fn nonce_changes_on_every_save() {
+    let path = temp_path();
+    let v = Vault::create(&path, "maestra", KdfParams::fast_insecure()).unwrap();
+    let first: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.save().unwrap();
+    let second: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_ne!(first["nonce"], second["nonce"]);
+    assert_eq!(first["kdf"]["salt"], second["kdf"]["salt"]);
+}
+
+#[test]
+fn update_remove_and_change_master() {
+    let path = temp_path();
+    let mut v = Vault::create(&path, "vieja", KdfParams::fast_insecure()).unwrap();
+    let id = v.insert(pw("a", "1")).unwrap();
+    v.update(&id, pw("a2", "2")).unwrap();
+    v.rename(&id, "a3".into(), None).unwrap();
+    let id2 = v.insert(pw("b", "x")).unwrap();
+    v.remove(&id2).unwrap();
+    assert!(matches!(
+        v.remove(&id2),
+        Err(VaultError::NoSuchCredential(_))
+    ));
+    v.change_master_password("nueva").unwrap();
+    drop(v);
+
+    assert!(matches!(
+        Vault::open(&path, "vieja"),
+        Err(VaultError::WrongPassword)
+    ));
+    let v = Vault::open(&path, "nueva").unwrap();
+    let c = v.get(&id).unwrap();
+    assert_eq!(c.label, "a3");
+    assert_eq!(c.username, None);
+    assert!(matches!(&c.secret, Secret::Password { password } if password.as_str() == "2"));
+    assert_eq!(v.list().len(), 1);
+}
+
+#[test]
+fn create_refuses_existing_and_empty() {
+    let path = temp_path();
+    assert!(matches!(
+        Vault::create(&path, "", KdfParams::fast_insecure()),
+        Err(VaultError::EmptyPassword)
+    ));
+    Vault::create(&path, "m", KdfParams::fast_insecure()).unwrap();
+    assert!(Vault::exists(&path));
+    assert!(matches!(
+        Vault::create(&path, "m", KdfParams::fast_insecure()),
+        Err(VaultError::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        Vault::open(temp_path(), "m"),
+        Err(VaultError::NotFound(_))
+    ));
+}
+
+#[test]
+fn debug_hides_secrets() {
+    let s = Secret::password("hunter2");
+    assert_eq!(format!("{s:?}"), "Password(***)");
+}
+
+#[cfg(unix)]
+#[test]
+fn file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = temp_path();
+    Vault::create(&path, "m", KdfParams::fast_insecure()).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn default_params_meet_owasp_minimum() {
+    let p = KdfParams::default();
+    assert!(p.memory_kib >= 19 * 1024 && p.iterations >= 2);
+}

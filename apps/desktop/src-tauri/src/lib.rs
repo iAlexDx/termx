@@ -1,9 +1,10 @@
 //! TermX de escritorio. Esta capa solo compone: la lógica vive en los crates
-//! (`termx-session`, `termx-ssh`, `termx-fingerprint`) y se prueba sin ventana.
+//! (`termx-session`, `termx-ssh`, `termx-vault`, `termx-profiles`) y se prueba sin ventana.
 
 mod commands;
 mod state;
 
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 pub fn run() {
@@ -14,12 +15,42 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
-        .manage(state::AppState::default())
+        .setup(|app| {
+            let dir = match std::env::var_os("TERMX_DATA_DIR") {
+                Some(dir) => std::path::PathBuf::from(dir),
+                None => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&dir)?;
+            app.manage(state::AppState::new(&dir));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::session::open_session,
             commands::session::write_session,
             commands::session::resize_session,
+            commands::session::ack_session,
             commands::session::close_session,
+            commands::host_key::answer_host_key,
+            commands::known_hosts::known_hosts_list,
+            commands::known_hosts::known_hosts_remove,
+            commands::vault::vault_status,
+            commands::vault::vault_create,
+            commands::vault::vault_unlock,
+            commands::vault::vault_lock,
+            commands::vault::vault_list,
+            commands::vault::vault_add,
+            commands::vault::vault_rename,
+            commands::vault::vault_delete,
+            commands::vault::vault_public_key,
+            commands::vault::vault_change_master,
+            commands::profiles::profiles_list,
+            commands::profiles::profile_add,
+            commands::profiles::profile_update,
+            commands::profiles::profile_move,
+            commands::profiles::profile_delete,
+            commands::profiles::profile_duplicate,
+            commands::profiles::profile_resolve,
+            commands::profiles::profiles_search,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar TermX");

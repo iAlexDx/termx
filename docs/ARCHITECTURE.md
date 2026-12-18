@@ -1,6 +1,6 @@
 # TermX · Arquitectura, plan y prueba de concepto
 
-> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 25 tests en verde, incluida una sesión SSH real contra un simulador de equipos, y la Fase 0 ya tiene la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux.
+> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 54 tests en verde, incluidas sesiones SSH reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta.
 
 ## 1. Validación del stack tecnológico
 
@@ -84,7 +84,7 @@ El **modo** (usuario / privilegiado / configuración) siempre sale del prompt. E
 
 ## 3. Estructura de carpetas
 
-Lo marcado con ✅ ya existe en la rama de la PoC.
+Lo marcado con ✅ ya existe en el repositorio.
 
 ```text
 termx/
@@ -97,25 +97,27 @@ termx/
 │   │   │   ├── capabilities/     ✅ permisos por ventana (principio de mínimo privilegio)
 │   │   │   └── src/
 │   │   │       ├── main.rs · lib.rs      # builder, plugins, AppState
-│   │   │       ├── state.rs              ✅ sesiones abiertas · luego Vault, AiController, License
-│   │   │       ├── commands/             ✅ session · luego sftp, vault, ai, settings
+│   │   │       ├── state.rs              ✅ sesiones, bóveda, perfiles, known_hosts · luego AiController, License
+│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key · luego sftp, ai, settings
 │   │   │       └── ipc/                  # batcher + Channel<bytes>, tipos exportados a TS
 │   │   └── ui/                   ✅ Vite + React 19 + TypeScript + Tailwind 4
 │   │       └── src/
 │   │           ├── app/                  # layout, rutas, providers, atajos globales
 │   │           ├── features/
-│   │           │   ├── sessions/         # árbol con herencia, paleta Ctrl+K
+│   │           │   ├── profiles/ · palette/ ✅ árbol con herencia, paleta Ctrl+K
 │   │           │   ├── terminal/         # xterm.js, pestañas, splits, resaltado
 │   │           │   ├── multiexec/        # broadcast con advertencias por vendor/modo
-│   │           │   ├── sftp/ · snippets/ · vault/ · settings/
+│   │           │   ├── vault/ · hostkey/ ✅ bóveda, diálogo TOFU, known_hosts
+│   │           │   ├── sftp/ · snippets/ · settings/
 │   │           │   └── ai/               # ← chunk lazy; no se descarga si IA = OFF
 │   │           ├── ipc/                  # bindings tipados (generados)
 │   │           └── stores/               # zustand, un store por feature
 │   └── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos
 ├── crates/
 │   ├── termx-core/               # tipos de dominio, SessionId, eventos, trait Transport
-│   ├── termx-session/            ✅ sesión SSH/PTY + actor de fingerprinting + salida agrupada · luego perfiles, herencia
-│   ├── termx-ssh/                ✅ russh: auth, PTY, banner, legacy · luego ProxyJump y túneles
+│   ├── termx-session/            ✅ sesión SSH/PTY + actor de fingerprinting + salida agrupada + log con marcas de tiempo + control de flujo
+│   ├── termx-profiles/           ✅ árbol de carpetas y sesiones con herencia de propiedades, búsqueda para Ctrl+K
+│   ├── termx-ssh/                ✅ russh: auth, PTY, banner, legacy, known_hosts (TOFU) · luego ProxyJump y túneles
 │   ├── termx-sftp/               # russh-sftp
 │   ├── termx-serial/             # tokio-serial
 │   ├── termx-telnet/             # negociación IAC sobre TcpStream
@@ -123,7 +125,7 @@ termx/
 │   ├── termx-highlight/          # reglas regex → ANSI (se desactiva en pantalla alternativa: vim, top)
 │   ├── termx-logging/            # logs por sesión con timestamps y rotación
 │   ├── termx-scripting/          # Lua embebido (mlua) + Python externo vía JSON-RPC
-│   ├── termx-vault/              # Argon2id + AES-256-GCM, zeroize, exportación portable
+│   ├── termx-vault/              ✅ Argon2id + AES-256-GCM, zeroize · luego exportación portable
 │   ├── termx-license/            # licencias firmadas Ed25519, verificación offline, tiers
 │   ├── termx-testkit/            ✅ simulador SSH de equipos para tests y desarrollo
 │   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo
@@ -142,7 +144,7 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 | Fase | Duración | Entrega | Criterio de salida |
 |---|---|---|---|
 | **0 · Cimientos** | 1–2 sem | ✅ Workspace, ✅ CI en 3 SO, ✅ esqueleto Tauri con pestañas xterm.js conectadas a `termx-ssh` | ⏳ Conecta a un Linux y a un Cisco reales desde la app (pendiente de probar con equipos) |
-| **1 · MVP núcleo SSH ultrarrápido** | 6–8 sem | Password y llaves (Ed25519, RSA), pestañas, split panes, árbol de sesiones con herencia, Ctrl+K, `known_hosts`, bóveda v1, logging con timestamps, reconexión, modo legacy | 50 pestañas abiertas < 300 MB; `cat` de 1 GB sin congelar la UI; sesión abierta < 1 s en LAN |
+| **1 · MVP núcleo SSH ultrarrápido** | 6–8 sem | ✅ Password y llaves (Ed25519, RSA), ✅ pestañas, ✅ split panes, ✅ árbol de sesiones con herencia, ✅ Ctrl+K, ✅ `known_hosts`, ✅ bóveda v1, ✅ logging con timestamps, ✅ reconexión, ✅ modo legacy | ✅ `cat` de 1 GB sin congelar la UI; ✅ sesión abierta < 1 s en LAN; ⚠️ 50 pestañas < 300 MB (598 MiB en Linux/Xvfb, ver abajo) |
 | **2 · Conectividad** | 5–6 sem | ProxyJump/bastion encadenado, port forwarding L/R/D, panel SFTP con drag & drop, Serial, Telnet, barra de snippets | Matriz de pruebas con los 7 fabricantes objetivo en verde |
 | **3 · Inteligencia pasiva** | 4–5 sem | Fingerprinting integrado (distintivo, color de pestaña), resaltado regex en tiempo real, Multi-Exec con advertencias (sesiones en modo config, fabricantes mezclados) | ≥ 95 % de aciertos sobre la batería de capturas en `samples/` |
 | **4 · IA local opcional** | 4–6 sem | Interruptor maestro, detección de Ollama / LM Studio / llama.cpp, panel copiloto, "Insertar en terminal", explicar error, clasificación de riesgo | Con IA en OFF, 0 MB y 0 % CPU adicionales medidos |
@@ -163,7 +165,32 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 | Probado contra el simulador | ✅ App real en Linux (Xvfb) contra `termx-fake-device --persona cisco`: `enable` → `conf t` → error → `exit`; la pestaña pasa a `Cisco CiscoIos · modo Config · LAB-RT01` y muestra el cierre |
 | Criterio de salida | ⏳ Conectar desde la app a un Linux y a un Cisco **reales** (necesita equipos) |
 
-Fuera de la Fase 0 a propósito: `known_hosts` (la app acepta cualquier llave de host y muestra su huella, igual que la PoC), bóveda, perfiles guardados y bindings TS generados. Todo eso es Fase 1.
+Fuera de la Fase 0 a propósito: `known_hosts` (la app acepta cualquier llave de host y muestra su huella, igual que la PoC), bóveda, perfiles guardados y bindings TS generados. Todo eso (salvo los bindings generados) está en la Fase 1.
+
+### Estado de la Fase 1
+
+| Punto | Estado |
+|---|---|
+| `known_hosts` (TOFU) | ✅ `termx-ssh::known_hosts`: archivo propio en formato OpenSSH (nunca toca `~/.ssh/known_hosts`), `HostKeyVerifier` asíncrono en russh. Host nuevo → diálogo con la huella (rechazar · solo esta vez · confiar y guardar). Llave distinta a la guardada → aviso rojo con la huella anterior. La app ya no acepta llaves a ciegas. Lista y borrado desde «Bóveda y seguridad» |
+| Bóveda v1 | ✅ `termx-vault`: Argon2id (64 MiB, t=3) + AES-256-GCM, nonce nuevo en cada guardado, cabecera (sal, coste, versión) autenticada como AAD, `zeroize`, escritura atómica con permisos `0600`. Guarda contraseñas y llaves (pegadas, leídas de archivo o generadas Ed25519). La UI solo recibe metadatos; los secretos van de Rust a russh. Argon2 corre en `spawn_blocking` |
+| Password y llaves | ✅ Password, llave en disco, llave de la bóveda (`SshAuth::PrivateKeyPem`), passphrase desde la bóveda. RSA negocia `rsa-sha2-256/512`. Llaves validadas al importarlas (`inspect_private_key`) |
+| Árbol de sesiones con herencia | ✅ `termx-profiles`: carpetas y sesiones; todo campo vacío se hereda (host, puerto, usuario, autenticación, legacy, fabricante, log, reconexión, color, keepalive). `resolve` dice de dónde sale cada valor y el editor lo muestra («Heredar: sí (de Laboratorio)»). Arrastrar para mover, duplicar con contenido, borrar en cascada, `profiles.json` con escritura atómica |
+| Ctrl+K | ✅ Paleta con búsqueda difusa por nombre, carpeta e IP + acciones. Dentro del terminal es `Ctrl+Shift+K` (`⌘K` en macOS): `Ctrl+K` a secas borra la línea en bash e IOS y se le pasa al equipo |
+| Pestañas y split panes | ✅ Hasta 4 paneles por pestaña (`Ctrl+Shift+D` derecha, `Ctrl+Shift+E` abajo, `Ctrl+Shift+W` cerrar), color de pestaña por perfil, título con el fingerprint del panel activo |
+| Logging con timestamps | ✅ `termx-session::log`: copia por `try_send` a un hilo de disco; texto plano sin ANSI, `[AAAA-MM-DD hh:mm:ss.mmm]` por línea, cabecera con host, banner y huella; nunca dos sesiones en el mismo archivo |
+| Reconexión | ✅ `CloseReason` distingue `exited` (el equipo cerró), `connectionLost` (red/keepalive) y `local`. Enter o el botón reconectan en el mismo terminal (se conserva el scrollback); con «Reconectar si se cae» reintenta solo a 1, 2, 5, 10 y 20 s, y solo en `connectionLost` |
+| Control de flujo | ✅ Regla 5 completa: xterm.js confirma (`ack_session`) lo pintado; con más de 2 MiB sin confirmar Rust deja de leer el canal hasta bajar de 512 KiB. Probado: 8 MiB sin acks se detiene en ~2 MiB y se reanuda al confirmar |
+| Modo legacy | ✅ Ya existía; ahora es heredable por carpeta |
+| Pruebas | ✅ 54 tests (`cargo test --workspace`) + E2E de la app real con WebDriver (`apps/desktop/e2e/`): crea bóveda y credencial, carpeta con herencia, sesión, diálogo TOFU, `enable`/`conf t`, split sin volver a preguntar, Ctrl+K, caída de red, aviso de llave cambiada al volver el equipo con otra llave, y reconexión automática |
+| Pendiente | ⏳ Bindings TS generados (siguen a mano en `ui/src/ipc/`); auto-bloqueo de la bóveda por inactividad; paneles redimensionables; probar contra un Linux y un Cisco **reales** |
+
+**Medidas** (binario release, Linux, Xvfb con render por software, 4 CPU; `apps/desktop/e2e/perf.mjs`):
+
+| Criterio | Resultado |
+|---|---|
+| `cat` de 1 GB sin congelar | ✅ 1 GiB en 35,9 s (28,5 MiB/s). Fotogramas de la UI durante el volcado: mediana 32 ms, p99 63 ms, máximo 89 ms. Memoria pico 639 MiB con 400 MiB y con 1 GiB: no crece con el volumen |
+| Sesión abierta < 1 s en LAN | ✅ ~0,3 s del clic al prompt contra el simulador local (incluye el sondeo de WebDriver) |
+| 50 pestañas < 300 MB | ⚠️ 598 MiB en total: el backend Rust pasa de 96 a 108 MiB (≈0,25 MiB por sesión); el resto es el WebView: 241 MiB vacío en Xvfb, ~85 MiB el primer contexto WebGL y ~3 MiB por terminal. Ya se aplicó WebGL solo en la pestaña visible (−40 MiB). Hay que medirlo en Windows (WebView2) y macOS (WKWebView) con GPU real antes de decidir más cambios (terminales perezosos para pestañas nunca vistas, scrollback menor en segundo plano) |
 
 ## 5. Prueba de concepto
 

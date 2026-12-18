@@ -1,26 +1,13 @@
 import { useState, type FormEvent } from "react";
-import type { Auth } from "../../ipc/session";
-
-export interface ConnectTarget {
-  host: string;
-  port: number;
-  user: string;
-  auth: Auth;
-  legacy: boolean;
-}
+import { field, input } from "../../components/ui";
+import type { Auth, Target } from "../../ipc/session";
 
 interface Props {
-  onConnect: (target: ConnectTarget) => void;
-  error?: string;
-  busy?: boolean;
+  onConnect: (target: Target, title: string) => void;
 }
 
-const field =
-  "rounded bg-neutral-900 border border-neutral-700 px-2 py-1.5 text-sm outline-none focus:border-sky-500";
-const input = `${field} w-full`;
-
-/** Conexión rápida. En la Fase 1 la sustituye el árbol de sesiones con credenciales de la bóveda. */
-export function ConnectForm({ onConnect, error, busy }: Props) {
+/** Conexión rápida sin guardar perfil. Para lo habitual, mejor el árbol de sesiones. */
+export function ConnectForm({ onConnect }: Props) {
   const [host, setHost] = useState("");
   const [port, setPort] = useState(22);
   const [user, setUser] = useState("");
@@ -29,18 +16,25 @@ export function ConnectForm({ onConnect, error, busy }: Props) {
   const [keyPath, setKeyPath] = useState("~/.ssh/id_ed25519");
   const [passphrase, setPassphrase] = useState("");
   const [legacy, setLegacy] = useState(false);
+  const [log, setLog] = useState(false);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const auth: Auth = useKey
       ? { kind: "key", path: keyPath, passphrase: passphrase || undefined }
       : { kind: "password", password };
-    onConnect({ host: host.trim(), port, user: user.trim(), auth, legacy });
+    onConnect(
+      { kind: "quick", host: host.trim(), port, user: user.trim(), auth, legacy, log },
+      `${user.trim()}@${host.trim()}`,
+    );
   };
 
   return (
     <form onSubmit={submit} className="mx-auto mt-16 w-full max-w-sm space-y-3">
-      <h1 className="text-lg font-semibold">Nueva sesión SSH</h1>
+      <h1 className="text-lg font-semibold">Conexión rápida SSH</h1>
+      <p className="text-xs text-neutral-500">
+        Doble clic en una sesión del árbol para abrirla, o <kbd>Ctrl+K</kbd> para buscarla.
+      </p>
       <div className="flex gap-2">
         <input className={input} placeholder="host o IP" value={host} required
           onChange={(e) => setHost(e.target.value)} autoFocus />
@@ -68,10 +62,13 @@ export function ConnectForm({ onConnect, error, busy }: Props) {
         <input type="checkbox" checked={legacy} onChange={(e) => setLegacy(e.target.checked)} />
         Algoritmos legacy (equipos antiguos: DH-SHA1, AES-CBC)
       </label>
-      {error && <p className="text-sm text-red-400">{error}</p>}
-      <button type="submit" disabled={busy}
-        className="w-full rounded bg-sky-600 py-1.5 text-sm font-medium hover:bg-sky-500 disabled:opacity-50">
-        {busy ? "Conectando…" : "Conectar"}
+      <label className="flex items-center gap-2 text-sm text-neutral-400">
+        <input type="checkbox" checked={log} onChange={(e) => setLog(e.target.checked)} />
+        Guardar log con marcas de tiempo
+      </label>
+      <button type="submit"
+        className="w-full rounded bg-sky-600 py-1.5 text-sm font-medium hover:bg-sky-500">
+        Conectar
       </button>
     </form>
   );

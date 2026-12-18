@@ -3,7 +3,7 @@
 Cliente SSH comercial para ingenieros de redes y DevOps (Rust + Tauri v2).
 Arquitectura, plan por fases y detalles de la PoC: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## App de escritorio (Fase 0)
+## App de escritorio
 
 ```bash
 cd apps/desktop
@@ -13,12 +13,17 @@ pnpm tauri build      # instalador local (sin firmar)
 ```
 
 En Linux hacen falta `libwebkit2gtk-4.1-dev`, `librsvg2-dev` y `patchelf` (ver `.github/workflows/ci.yml`).
+
+Qué hay (Fase 1): árbol de sesiones con herencia por carpetas, bóveda cifrada para contraseñas y
+llaves, verificación de llaves de host (`known_hosts` propio), paleta `Ctrl+Shift+K`, split panes
+(`Ctrl+Shift+D` / `Ctrl+Shift+E`), logs con marcas de tiempo y reconexión. Los datos viven en el
+directorio de datos del SO (`TERMX_DATA_DIR` lo cambia). Pruebas de la app real: [apps/desktop/e2e](apps/desktop/e2e/README.md).
 Los instaladores de prueba para los 3 SO salen de Actions → **Instaladores de prueba**.
 
 ## Prueba de concepto
 
 ```bash
-cargo test --workspace                     # 25 tests (incluye SSH real contra un simulador)
+cargo test --workspace                     # 54 tests (incluye SSH real contra un simulador)
 
 # Simulador de equipos (acepta cualquier contraseña, solo 127.0.0.1)
 cargo run --bin termx-fake-device -- --persona huawei --port 2222
@@ -38,10 +43,12 @@ cargo build -p termx-poc --no-default-features
 
 | Crate | Papel |
 |---|---|
-| `crates/termx-ssh` | Conexión russh, auth, banner, PTY con backpressure, algoritmos legacy |
+| `crates/termx-ssh` | Conexión russh, auth, banner, PTY con backpressure, algoritmos legacy, `known_hosts` (TOFU) |
 | `crates/termx-fingerprint` | Motor pasivo de 4 capas: banner → prompt → errores → manual |
 | `crates/termx-ai` | IA local opcional: interruptor, adaptadores Ollama / LM Studio / llama.cpp, sanitizador, riesgo |
-| `crates/termx-session` | Sesión completa: SSH/PTY + actor de fingerprinting + salida agrupada para la UI |
+| `crates/termx-session` | Sesión completa: SSH/PTY + fingerprinting + salida agrupada + log + control de flujo |
+| `crates/termx-vault` | Bóveda local: Argon2id + AES-256-GCM para contraseñas y llaves |
+| `crates/termx-profiles` | Árbol de sesiones guardadas con herencia por carpetas y búsqueda |
 | `crates/termx-testkit` | Simulador SSH de equipos (Cisco, Huawei, Comware, Juniper, MikroTik, Linux) |
 | `apps/termx-poc` | CLI de la PoC |
-| `apps/desktop` | App Tauri v2: React + Tailwind + xterm.js, comandos IPC de sesión |
+| `apps/desktop` | App Tauri v2: React + Tailwind + xterm.js; comandos IPC de sesión, bóveda, perfiles y known_hosts |

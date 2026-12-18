@@ -17,6 +17,9 @@ tauri-build = { version = "2.8", features = [] }
 [dependencies]
 termx-session = { workspace = true }
 termx-ssh = { workspace = true }
+termx-vault = { workspace = true }
+termx-profiles = { workspace = true }
+async-trait = { workspace = true }
 tauri = { version = "2.13", features = [] }
 serde = { workspace = true }
 serde_json = { workspace = true }

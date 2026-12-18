@@ -260,7 +260,7 @@ async fn connect(
                     stdout.flush().await?;
                     fp.observe(&chunk);
                 }
-                Some(PtyEvent::Closed { exit_status }) => break exit_status,
+                Some(PtyEvent::Closed { exit_status, .. }) => break exit_status,
                 None => break None,
             },
             Ok(()) = fp_updates.changed() => {

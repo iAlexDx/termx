@@ -1,0 +1,17 @@
+[package]
+name = "termx-vault"
+description = "Bóveda local de TermX: credenciales y llaves cifradas con Argon2id + AES-256-GCM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+base64 = "0.22"
+getrandom = "0.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { version = "1.9", features = ["serde", "std"] }

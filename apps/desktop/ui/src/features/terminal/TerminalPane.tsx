@@ -1,0 +1,258 @@
+import { useEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { asCmdError } from "../../ipc/error";
+import {
+  ackSession, closeSession, openSession, resizeSession, writeSession,
+  type CloseReason, type SessionEvent, type Target,
+} from "../../ipc/session";
+import { useDialogs } from "../dialogs/Dialogs";
+
+export interface PaneState {
+  title?: string;
+  status?: string;
+  info?: string;
+  closed?: string;
+  connecting?: boolean;
+}
+
+interface Props {
+  target: Target;
+  /** Reconectar solo si la conexión se pierde (no tras `exit`). */
+  autoReconnect: boolean;
+  active: boolean;
+  focused: boolean;
+  onFocus: () => void;
+  onState: (patch: PaneState) => void;
+  /** Atajos de la app que xterm.js no debe tragarse. */
+  onShortcut: (e: KeyboardEvent) => boolean;
+}
+
+const ACK_EVERY = 128 * 1024;
+const RETRY_DELAYS = [1, 2, 5, 10, 20]; // segundos
+
+const reasonText = (r: CloseReason, code: number | null) =>
+  r === "exited" ? `sesión cerrada por el equipo (exit ${code ?? "?"})`
+  : r === "connectionLost" ? "conexión perdida"
+  : "sesión cerrada";
+
+/**
+ * Un panel = un xterm.js + una sesión SSH en Rust. El terminal (y su scrollback) vive
+ * lo que vive el panel; la sesión se puede reabrir dentro con "Reconectar".
+ */
+export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut }: Props) {
+  const dialogs = useDialogs();
+  const host = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const webglRef = useRef<WebglAddon | null>(null);
+  const sessionId = useRef<number | null>(null);
+  const connectRef = useRef<() => void>(() => {});
+  const cbs = useRef({ onState, onShortcut });
+  cbs.current = { onState, onShortcut };
+  const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
+
+  useEffect(() => {
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily: "ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace",
+      fontSize: 14,
+      scrollback: 10_000,
+      theme: { background: "#0a0a0a" },
+    });
+    termRef.current = term;
+    const fit = new FitAddon();
+    fitRef.current = fit;
+    term.loadAddon(fit);
+    term.open(host.current!);
+    fit.fit();
+    // Solo en desarrollo o con VITE_TERMX_E2E=1: las pruebas E2E leen el buffer (con WebGL no
+    // hay texto en el DOM).
+    const devText = import.meta.env.DEV || import.meta.env.VITE_TERMX_E2E
+      ? ((window as unknown as { __termxScreens?: Map<HTMLElement, () => string> }).__termxScreens ??= new Map())
+      : null;
+    devText?.set(host.current!, () => {
+      const b = term.buffer.active;
+      const lines: string[] = [];
+      for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
+      return lines.join("\n");
+    });
+    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && cbs.current.onShortcut(e)));
+
+    let disposed = false;
+    let generation = 0;
+    let retry = 0;
+    let retryTimer: number | undefined;
+    // Credenciales que hubo que preguntar: se reutilizan al reconectar.
+    let asked: { username?: string; password?: string } = {};
+    let phase: "connecting" | "open" | "closed" = "connecting";
+
+    const connect = async () => {
+      window.clearTimeout(retryTimer);
+      const gen = ++generation;
+      phase = "connecting";
+      setClosed(null);
+      cbs.current.onState({ connecting: true, closed: undefined });
+      let pendingAck = 0;
+      let ackTimer: number | undefined;
+      const flushAck = () => {
+        window.clearTimeout(ackTimer);
+        ackTimer = undefined;
+        if (pendingAck > 0 && sessionId.current !== null && gen === generation) {
+          void ackSession(sessionId.current, pendingAck);
+        }
+        pendingAck = 0;
+      };
+      const onData = (bytes: Uint8Array) => {
+        if (gen !== generation) return;
+        const n = bytes.length;
+        // Control de flujo: se confirma cuando xterm.js terminó de procesar el lote.
+        term.write(bytes, () => {
+          pendingAck += n;
+          if (pendingAck >= ACK_EVERY) flushAck();
+          else if (ackTimer === undefined) ackTimer = window.setTimeout(flushAck, 30);
+        });
+      };
+      const onEvent = (ev: SessionEvent) => {
+        if (disposed || gen !== generation) return;
+        if (ev.type === "fingerprint") {
+          cbs.current.onState({ status: ev.status.replace(/^TermX · /, "") });
+          return;
+        }
+        flushAck();
+        sessionId.current = null;
+        phase = "closed";
+        const text = reasonText(ev.reason, ev.exitStatus);
+        term.writeln(`\r\n\x1b[2m[${text}]\x1b[0m`);
+        cbs.current.onState({ closed: text, connecting: false });
+        if (ev.reason === "connectionLost" && autoReconnect && retry < RETRY_DELAYS.length) {
+          const delay = RETRY_DELAYS[retry++];
+          setClosed({ text, retryIn: delay });
+          retryTimer = window.setTimeout(() => void connect(), delay * 1000);
+        } else if (ev.reason !== "local") {
+          setClosed({ text });
+        }
+      };
+
+      let t: Target = target;
+      if (t.kind === "profile") t = { ...t, ...asked };
+      for (;;) {
+        try {
+          const opened = await openSession(t, term.cols, term.rows, onData, onEvent);
+          if (disposed || gen !== generation) {
+            void closeSession(opened.id);
+            return;
+          }
+          sessionId.current = opened.id;
+          phase = "open";
+          retry = 0;
+          const log = opened.logPath ? ` · log ${opened.logPath}` : "";
+          cbs.current.onState({
+            connecting: false,
+            info: `${opened.banner} · llave del host ${opened.hostFingerprint ?? "?"}${log}`,
+          });
+          if (opened.logError) term.writeln(`\x1b[33m[no se pudo abrir el log: ${opened.logError}]\x1b[0m`);
+          if (focused) term.focus();
+          return;
+        } catch (err) {
+          if (disposed || gen !== generation) return;
+          const e = asCmdError(err);
+          // Lo que falta se pregunta y se reintenta sin cerrar la pestaña.
+          if (t.kind === "profile" && e.code === "vaultLocked") {
+            if (await dialogs.unlockVault("Esta sesión usa una credencial de la bóveda.")) continue;
+          } else if (t.kind === "profile" && e.code === "needsUsername") {
+            const u = await dialogs.prompt({ title: "Usuario", label: "Usuario para esta sesión" });
+            if (u) { asked = { ...asked, username: u }; t = { ...t, username: u }; continue; }
+          } else if (t.kind === "profile" && (e.code === "needsPassword" || (e.code === "authRejected" && asked.password))) {
+            const p = await dialogs.prompt({
+              title: "Contraseña",
+              label: e.code === "authRejected" ? "Contraseña rechazada. Inténtalo de nuevo:" : "Contraseña SSH",
+              secret: true,
+            });
+            if (p !== null) { asked = { ...asked, password: p }; t = { ...t, password: p }; continue; }
+          }
+          phase = "closed";
+          term.writeln(`\x1b[31mNo se pudo conectar: ${e.message}\x1b[0m`);
+          cbs.current.onState({ connecting: false, closed: e.message });
+          setClosed({ text: e.message });
+          return;
+        }
+      }
+    };
+    connectRef.current = () => {
+      if (phase === "connecting") return;
+      if (sessionId.current !== null) void closeSession(sessionId.current);
+      sessionId.current = null;
+      retry = 0;
+      void connect();
+    };
+    void connect();
+
+    const input = term.onData((data) => {
+      if (sessionId.current !== null) void writeSession(sessionId.current, data);
+      else if (phase === "closed" && data === "\r") connectRef.current(); // Enter reconecta
+    });
+    const resize = term.onResize(({ cols, rows }) => {
+      if (sessionId.current !== null) void resizeSession(sessionId.current, cols, rows);
+    });
+    const observer = new ResizeObserver(() => fit.fit());
+    observer.observe(host.current!);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
+      observer.disconnect();
+      input.dispose();
+      resize.dispose();
+      if (sessionId.current !== null) void closeSession(sessionId.current);
+      devText?.delete(host.current!);
+      webglRef.current = null;
+      term.dispose();
+    };
+    // La sesión vive lo que vive el panel: no se reabre si cambian los callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+
+  // WebGL solo en la pestaña visible: cada contexto cuesta varios MB (atlas de glifos) y el
+  // navegador limita cuántos hay a la vez. Las pestañas ocultas usan el renderizador DOM,
+  // que no pinta nada mientras no se ven.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    if (active && !webglRef.current) {
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => {
+          webgl.dispose();
+          webglRef.current = null;
+        });
+        term.loadAddon(webgl);
+        webglRef.current = webgl;
+      } catch {
+        // Sin WebGL (VM, drivers, WebKitGTK): xterm sigue con el renderizador DOM.
+      }
+    } else if (!active && webglRef.current) {
+      webglRef.current.dispose();
+      webglRef.current = null;
+    }
+    if (active) fitRef.current?.fit();
+    if (active && focused) term.focus();
+  }, [active, focused]);
+
+  return (
+    <div className={`relative min-h-0 min-w-0 flex-1 ${focused ? "ring-1 ring-sky-700/60" : ""}`} onMouseDown={onFocus}>
+      <div ref={host} className="h-full w-full p-1" />
+      {closed && (
+        <div className="absolute bottom-3 right-3 flex items-center gap-3 rounded border border-neutral-700 bg-neutral-900/95 px-3 py-2 text-sm shadow-lg">
+          <span className="text-neutral-300">
+            {closed.text}
+            {closed.retryIn !== undefined && ` · reintentando en ${closed.retryIn} s`}
+          </span>
+          <button className="rounded bg-sky-600 px-2 py-1 text-xs font-medium hover:bg-sky-500"
+            onClick={() => connectRef.current()}>Reconectar (Enter)</button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2,18 +2,27 @@
 
 use bytes::Bytes;
 use serde::Serialize;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use termx_fingerprint::{Fingerprint, ManualHint};
 use termx_ssh::{PtyEvent, PtyWriter, SshConfig, SshConnection, SshError};
 
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::fingerprint::{FingerprintHandle, status_line};
+use crate::log::{LogOptions, SessionLogger};
 
 /// Tope de un lote de salida hacia la UI. Agrupar reduce mucho el número de
 /// mensajes IPC cuando llega un volcado grande (`show run`, `cat` de un log).
 pub const MAX_BATCH_BYTES: usize = 64 * 1024;
+
+/// Control de flujo con la UI: si hay más de `HIGH_WATERMARK` bytes enviados que
+/// xterm.js aún no confirmó haber pintado, la sesión deja de leer del socket hasta
+/// bajar de `LOW_WATERMARK`. El servidor SSH frena por la ventana del canal.
+pub const HIGH_WATERMARK: usize = 2 * 1024 * 1024;
+pub const LOW_WATERMARK: usize = 512 * 1024;
 
 /// Destino de la salida de una sesión. Se llama siempre desde la tarea de la
 /// sesión, nunca desde la UI, así que las implementaciones no deben bloquear.
@@ -35,7 +44,22 @@ pub enum SessionEvent {
         status: String,
     },
     #[serde(rename_all = "camelCase")]
-    Closed { exit_status: Option<u32> },
+    Closed {
+        exit_status: Option<u32>,
+        reason: CloseReason,
+    },
+}
+
+/// Por qué terminó la sesión. La UI solo ofrece reconexión automática en `ConnectionLost`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseReason {
+    /// El equipo cerró el canal (`exit`, `logout`, `quit`).
+    Exited,
+    /// La conexión se cayó sin cierre del canal (red, keepalive agotado, equipo reiniciado).
+    ConnectionLost,
+    /// La cerró el usuario desde TermX.
+    Local,
 }
 
 /// Parámetros del PTY y pista manual de fabricante.
@@ -44,6 +68,10 @@ pub struct SessionOptions {
     pub cols: u32,
     pub rows: u32,
     pub manual_hint: Option<ManualHint>,
+    /// Registrar la salida en disco.
+    pub log: Option<LogOptions>,
+    /// Esperar a [`SessionHandle::ack`] (la UI) antes de seguir leyendo. Sin UI, `false`.
+    pub flow_control: bool,
 }
 
 impl Default for SessionOptions {
@@ -52,8 +80,17 @@ impl Default for SessionOptions {
             cols: 120,
             rows: 32,
             manual_hint: None,
+            log: None,
+            flow_control: false,
         }
     }
+}
+
+/// Bytes en vuelo hacia la UI.
+#[derive(Default)]
+struct Flow {
+    unacked: AtomicUsize,
+    drained: Notify,
 }
 
 /// Datos de la conexión que la UI muestra al abrir la pestaña.
@@ -62,6 +99,10 @@ impl Default for SessionOptions {
 pub struct ConnectedInfo {
     pub banner: String,
     pub host_fingerprint: Option<String>,
+    /// Archivo de log, si se pidió y se pudo abrir.
+    pub log_path: Option<String>,
+    /// Error al abrir el log (la sesión sigue sin log).
+    pub log_error: Option<String>,
 }
 
 /// Handle de una sesión abierta. Soltarlo sin `close` también la termina.
@@ -69,6 +110,7 @@ pub struct SessionHandle {
     pub info: ConnectedInfo,
     writer: PtyWriter,
     fingerprint: FingerprintHandle,
+    flow: Arc<Flow>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -80,20 +122,44 @@ pub async fn open(
     sink: impl SessionSink,
 ) -> Result<SessionHandle, SshError> {
     let conn = SshConnection::connect(cfg).await?;
+    let (logger, log_error) = match &opts.log {
+        Some(log) => match SessionLogger::start(log) {
+            Ok(l) => (Some(l), None),
+            Err(e) => (None, Some(format!("{}: {e}", log.path.display()))),
+        },
+        None => (None, None),
+    };
     let info = ConnectedInfo {
         banner: conn.server_banner().to_string(),
         host_fingerprint: conn.host_fingerprint().map(str::to_string),
+        log_path: logger.as_ref().map(|l| l.path().display().to_string()),
+        log_error,
     };
+    if let Some(l) = &logger {
+        l.note(format!(
+            "--- TermX: {}@{}:{} · {} · llave del host {}",
+            cfg.user,
+            cfg.host,
+            cfg.port,
+            info.banner,
+            info.host_fingerprint.as_deref().unwrap_or("?")
+        ));
+    }
     let fingerprint = FingerprintHandle::spawn(opts.manual_hint);
     fingerprint.set_banner(&info.banner).await;
     let pty = conn.open_pty(&cfg.term, opts.cols, opts.rows).await?;
     let writer = pty.writer.clone();
 
     let (stop_tx, stop_rx) = oneshot::channel();
+    let flow = Arc::new(Flow::default());
     let task = tokio::spawn(output_loop(
         conn,
         pty.events,
-        fingerprint.clone(),
+        Taps {
+            fp: fingerprint.clone(),
+            logger,
+            flow: opts.flow_control.then(|| flow.clone()),
+        },
         sink,
         stop_rx,
     ));
@@ -102,60 +168,111 @@ pub async fn open(
         info,
         writer,
         fingerprint,
+        flow,
         stop: Mutex::new(Some(stop_tx)),
         task: Mutex::new(Some(task)),
     })
 }
 
+/// Copias de la salida fuera del camino a pantalla, y control de flujo.
+struct Taps {
+    fp: FingerprintHandle,
+    logger: Option<SessionLogger>,
+    flow: Option<Arc<Flow>>,
+}
+
+impl Taps {
+    fn push(&self, batch: &mut Vec<u8>, chunk: Bytes) {
+        batch.extend_from_slice(&chunk);
+        self.fp.observe(&chunk);
+        if let Some(l) = &self.logger {
+            l.record(&chunk);
+        }
+    }
+}
+
 async fn output_loop(
     conn: SshConnection,
     mut events: tokio::sync::mpsc::Receiver<PtyEvent>,
-    fp: FingerprintHandle,
+    taps: Taps,
     mut sink: impl SessionSink,
     mut stop: oneshot::Receiver<()>,
 ) {
-    let mut updates = fp.subscribe();
-    let exit_status = loop {
+    let mut updates = taps.fp.subscribe();
+    let (exit_status, reason) = loop {
+        // Backpressure: con demasiados bytes sin confirmar, no se lee más del PTY.
+        if let Some(flow) = &taps.flow
+            && flow.unacked.load(Ordering::Acquire) > HIGH_WATERMARK
+        {
+            tokio::select! {
+                _ = wait_drained(flow) => continue,
+                _ = &mut stop => break (None, CloseReason::Local),
+            }
+        }
         tokio::select! {
             ev = events.recv() => match ev {
                 Some(PtyEvent::Data(first)) => {
                     // Agrupar todo lo que ya esté en cola, sin esperar a más.
                     let mut pending_close = None;
                     let mut batch = Vec::with_capacity(first.len());
-                    push_chunk(&mut batch, &fp, first);
+                    taps.push(&mut batch, first);
                     while batch.len() < MAX_BATCH_BYTES {
                         match events.try_recv() {
-                            Ok(PtyEvent::Data(chunk)) => push_chunk(&mut batch, &fp, chunk),
-                            Ok(PtyEvent::Closed { exit_status }) => {
-                                pending_close = Some(exit_status);
+                            Ok(PtyEvent::Data(chunk)) => taps.push(&mut batch, chunk),
+                            Ok(PtyEvent::Closed { exit_status, clean }) => {
+                                pending_close = Some((exit_status, close_reason(clean)));
                                 break;
                             }
                             Err(_) => break,
                         }
                     }
+                    if let Some(flow) = &taps.flow {
+                        flow.unacked.fetch_add(batch.len(), Ordering::AcqRel);
+                    }
                     sink.data(batch);
-                    if let Some(code) = pending_close {
-                        break code;
+                    if let Some(closed) = pending_close {
+                        break closed;
                     }
                 }
-                Some(PtyEvent::Closed { exit_status }) => break exit_status,
-                None => break None,
+                Some(PtyEvent::Closed { exit_status, clean }) => break (exit_status, close_reason(clean)),
+                None => break (None, CloseReason::ConnectionLost),
             },
             Ok(()) = updates.changed() => {
                 let fingerprint = updates.borrow_and_update().clone();
                 let status = status_line(&fingerprint);
                 sink.event(SessionEvent::Fingerprint { fingerprint, status });
             }
-            _ = &mut stop => break None,
+            _ = &mut stop => break (None, CloseReason::Local),
         }
     };
     let _ = conn.disconnect().await;
-    sink.event(SessionEvent::Closed { exit_status });
+    if let Some(l) = &taps.logger {
+        l.note(format!(
+            "--- sesión cerrada ({reason:?}, exit {exit_status:?})"
+        ));
+    }
+    sink.event(SessionEvent::Closed {
+        exit_status,
+        reason,
+    });
 }
 
-fn push_chunk(batch: &mut Vec<u8>, fp: &FingerprintHandle, chunk: Bytes) {
-    batch.extend_from_slice(&chunk);
-    fp.observe(&chunk);
+fn close_reason(clean: bool) -> CloseReason {
+    if clean {
+        CloseReason::Exited
+    } else {
+        CloseReason::ConnectionLost
+    }
+}
+
+async fn wait_drained(flow: &Flow) {
+    loop {
+        let notified = flow.drained.notified();
+        if flow.unacked.load(Ordering::Acquire) <= LOW_WATERMARK {
+            return;
+        }
+        notified.await;
+    }
 }
 
 impl SessionHandle {
@@ -167,6 +284,29 @@ impl SessionHandle {
     /// Lo llama la UI cuando el addon `fit` de xterm.js recalcula columnas y filas.
     pub async fn resize(&self, cols: u32, rows: u32) -> Result<(), SshError> {
         self.writer.resize(cols, rows).await
+    }
+
+    /// La UI confirma que xterm.js pintó `bytes` (callback de `write`).
+    pub fn ack(&self, bytes: usize) {
+        // Resta con saturación (bucle CAS: `fetch_update` está obsoleto en Rust reciente).
+        let unacked = &self.flow.unacked;
+        let mut prev = unacked.load(Ordering::Acquire);
+        while let Err(actual) = unacked.compare_exchange_weak(
+            prev,
+            prev.saturating_sub(bytes),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            prev = actual;
+        }
+        if prev.saturating_sub(bytes) <= LOW_WATERMARK {
+            self.flow.drained.notify_waiters();
+        }
+    }
+
+    /// Bytes enviados a la UI y aún sin confirmar.
+    pub fn unacked(&self) -> usize {
+        self.flow.unacked.load(Ordering::Acquire)
     }
 
     pub fn fingerprint(&self) -> Fingerprint {
