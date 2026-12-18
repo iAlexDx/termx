@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/termx-fingerprint",
+    "crates/termx-ssh",
+    "crates/termx-ai",
+    "apps/termx-poc",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "LicenseRef-Proprietary"
+rust-version = "1.85"
+
+[workspace.dependencies]
+termx-fingerprint = { path = "crates/termx-fingerprint" }
+termx-ssh = { path = "crates/termx-ssh" }
+termx-ai = { path = "crates/termx-ai" }
+
+anyhow = "1"
+thiserror = "2"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "io-std", "net", "signal"] }
+russh = "0.66"
+regex = "1.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+url = "2"
+bytes = "1"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive", "env"] }
+crossterm = "0.29"
+rpassword = "7"
+rand = { version = "0.10", features = ["thread_rng"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
