@@ -26,7 +26,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["
 
 // Paquetes que el actualizador descarga: cada uno debe tener su .sig (minisign).
 const updaterPkgs = {
-  Linux: find(/\.AppImage$/),
+  Linux: find(/[\\/]appimage[\\/][^\\/]+\.AppImage$/), // sin las herramientas de appimage/tools
   Windows: find(/-setup\.exe$/),
   macOS: find(/\.app\.tar\.gz$/),
 }[os] ?? [];
