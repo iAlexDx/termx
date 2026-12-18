@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { profilesSearch, type SearchHit } from "../../ipc/profiles";
+import { useT } from "../../i18n";
 
 export interface PaletteAction {
   id: string;
@@ -18,6 +19,7 @@ type Row = { kind: "session"; hit: SearchHit } | { kind: "action"; action: Palet
 
 /** Ctrl+K: buscar sesiones guardadas (nombre, carpeta, host) y ejecutar acciones. */
 export function CommandPalette({ actions, onConnect, onClose }: Props) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [sel, setSel] = useState(0);
@@ -51,7 +53,7 @@ export function CommandPalette({ actions, onConnect, onClose }: Props) {
       <div className="h-fit w-[36rem] overflow-hidden rounded-lg border border-neutral-700 bg-neutral-900 shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}>
         <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar sesión por nombre, carpeta o IP… o una acción"
+          placeholder={t("palette.placeholder")}
           className="w-full border-b border-neutral-800 bg-transparent px-4 py-3 text-sm outline-none"
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, rows.length - 1)); }
@@ -60,7 +62,7 @@ export function CommandPalette({ actions, onConnect, onClose }: Props) {
             else if (e.key === "Escape") { e.preventDefault(); onClose(); }
           }} />
         <ul className="max-h-80 overflow-auto py-1 text-sm">
-          {rows.length === 0 && <li className="px-4 py-3 text-neutral-500">Sin resultados</li>}
+          {rows.length === 0 && <li className="px-4 py-3 text-neutral-500">{t("palette.empty")}</li>}
           {rows.map((r, i) => (
             <li key={r.kind === "session" ? `s${r.hit.id}` : `a${r.action.id}`}
               onMouseEnter={() => setSel(i)} onClick={() => choose(r)}

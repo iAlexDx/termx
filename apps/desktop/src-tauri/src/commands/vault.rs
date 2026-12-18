@@ -42,7 +42,7 @@ pub fn vault_status(state: State<'_, AppState>) -> VaultStatus {
 pub async fn vault_create(state: State<'_, AppState>, master: String) -> Result<(), CmdError> {
     if master.chars().count() < 8 {
         return Err(CmdError::new(
-            "invalid",
+            "shortMaster",
             "la contraseña maestra debe tener al menos 8 caracteres",
         ));
     }
@@ -110,7 +110,10 @@ pub struct SavedCredential {
 fn build_input(req: NewCredential) -> Result<(CredentialInput, Option<String>), CmdError> {
     let label = req.label.trim().to_string();
     if label.is_empty() {
-        return Err(CmdError::new("invalid", "la etiqueta no puede estar vacía"));
+        return Err(CmdError::new(
+            "emptyLabel",
+            "la etiqueta no puede estar vacía",
+        ));
     }
     let username = req
         .username
@@ -177,7 +180,10 @@ pub fn vault_rename(
 ) -> Result<(), CmdError> {
     let label = label.trim().to_string();
     if label.is_empty() {
-        return Err(CmdError::new("invalid", "la etiqueta no puede estar vacía"));
+        return Err(CmdError::new(
+            "emptyLabel",
+            "la etiqueta no puede estar vacía",
+        ));
     }
     let username = username.filter(|u| !u.trim().is_empty());
     with_vault(&state, |v| Ok(v.rename(&id, label, username)?))
@@ -214,7 +220,7 @@ pub async fn vault_change_master(
 ) -> Result<(), CmdError> {
     if new.chars().count() < 8 {
         return Err(CmdError::new(
-            "invalid",
+            "shortMaster",
             "la contraseña maestra debe tener al menos 8 caracteres",
         ));
     }

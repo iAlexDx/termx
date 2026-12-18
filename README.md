@@ -17,7 +17,8 @@ En Linux hacen falta `libwebkit2gtk-4.1-dev`, `librsvg2-dev` y `patchelf` (ver `
 Qué hay (Fase 1): árbol de sesiones con herencia por carpetas, bóveda cifrada para contraseñas y
 llaves, verificación de llaves de host (`known_hosts` propio), paleta `Ctrl+Shift+K`, split panes
 (`Ctrl+Shift+D` / `Ctrl+Shift+E`), logs con marcas de tiempo y reconexión. Los datos viven en el
-directorio de datos del SO (`TERMX_DATA_DIR` lo cambia). Pruebas de la app real: [apps/desktop/e2e](apps/desktop/e2e/README.md).
+directorio de datos del SO (`TERMX_DATA_DIR` lo cambia). Idiomas: español e inglés (selector en la barra
+de estado; la primera vez usa el del sistema). Para añadir uno, ver `apps/desktop/ui/src/i18n/`. Pruebas de la app real: [apps/desktop/e2e](apps/desktop/e2e/README.md).
 Los instaladores de prueba para los 3 SO salen de Actions → **Instaladores de prueba**.
 
 ## Prueba de concepto

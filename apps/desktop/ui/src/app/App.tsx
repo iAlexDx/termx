@@ -12,6 +12,31 @@ import { ConnectForm } from "../features/sessions/ConnectForm";
 import { TerminalPane, type PaneState } from "../features/terminal/TerminalPane";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { matchShortcut, shortcutHint, type Shortcut } from "./shortcuts";
+import { LANGUAGES, useI18n, type Lang, type Translate } from "../i18n";
+import { errorText } from "../i18n/errors";
+import type { Fingerprint, OpenedSession } from "../ipc/session";
+
+const VENDOR_NAMES: Record<string, string> = {
+  linux: "Linux", cisco: "Cisco", huawei: "Huawei", hp_comware: "HPE Comware", hp_aruba: "HPE Aruba",
+  juniper: "Juniper", nokia: "Nokia", mikrotik: "MikroTik", fortinet: "Fortinet",
+};
+
+/** Barra de estado: banner, huella de la llave del host y archivo de log. */
+function openedText(tr: Translate, o: OpenedSession): string {
+  const log = o.logPath ? tr("terminal.logInfo", { path: o.logPath }) : "";
+  return tr("terminal.hostKeyInfo", { banner: o.banner, fp: o.hostFingerprint ?? "?" }) + log;
+}
+
+/** `Cisco · modo config · R1 · 95%` en el idioma activo. */
+function fingerprintText(tr: Translate, fp: Fingerprint): string {
+  const mode = (["user", "privileged", "config"] as const).find((m) => m === fp.mode) ?? "unknown";
+  return tr("terminal.status", {
+    vendor: VENDOR_NAMES[fp.vendor] ?? "?",
+    mode: tr(`modes.${mode}`),
+    host: fp.hostname ? ` · ${fp.hostname}` : "",
+    conf: Math.round(fp.confidence * 100),
+  });
+}
 
 interface Pane extends PaneState {
   key: number;
@@ -34,6 +59,7 @@ const MAX_PANES = 4;
 let nextKey = 1;
 
 export function App() {
+  const { t: tr, lang, setLang } = useI18n();
   const [nodes, setNodes] = useState<ProfileNode[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<number | null>(null);
@@ -66,7 +92,7 @@ export function App() {
       openTab(newPane({ kind: "profile", id }, r.name, r.autoReconnect, r.color));
       refreshVault();
     } catch (e) {
-      setNotice(asCmdError(e).message);
+      setNotice(errorText(tr, asCmdError(e)));
     }
   };
 
@@ -138,21 +164,23 @@ export function App() {
   }, []);
 
   const actions: PaletteAction[] = [
-    { id: "quick", label: "Conexión rápida", hint: shortcutHint("newTab"), run: () => setActive(null) },
-    { id: "newSession", label: "Nueva sesión guardada", run: () => setEditing({ mode: "new", kind: "session", parent: null }) },
-    { id: "newFolder", label: "Nueva carpeta", run: () => setEditing({ mode: "new", kind: "folder", parent: null }) },
-    { id: "vault", label: "Bóveda y llaves de host", run: () => setVaultOpen(true) },
+    { id: "quick", label: tr("actions.quick"), hint: shortcutHint("newTab"), run: () => setActive(null) },
+    { id: "newSession", label: tr("actions.newSaved"), run: () => setEditing({ mode: "new", kind: "session", parent: null }) },
+    { id: "newFolder", label: tr("actions.newFolder"), run: () => setEditing({ mode: "new", kind: "folder", parent: null }) },
+    { id: "vault", label: tr("actions.vault"), run: () => setVaultOpen(true) },
     ...(focusedPane ? [
-      { id: "splitR", label: "Dividir a la derecha", hint: shortcutHint("splitRight"), run: () => split("row") },
-      { id: "splitD", label: "Dividir hacia abajo", hint: shortcutHint("splitDown"), run: () => split("col") },
-      { id: "reconnect", label: "Reconectar panel", hint: shortcutHint("reconnect"), run: () => run("reconnect") },
-      { id: "closePane", label: "Cerrar panel", hint: shortcutHint("closePane"), run: () => run("closePane") },
+      { id: "splitR", label: tr("actions.splitRight"), hint: shortcutHint("splitRight"), run: () => split("row") },
+      { id: "splitD", label: tr("actions.splitDown"), hint: shortcutHint("splitDown"), run: () => split("col") },
+      { id: "reconnect", label: tr("actions.reconnect"), hint: shortcutHint("reconnect"), run: () => run("reconnect") },
+      { id: "closePane", label: tr("actions.closePane"), hint: shortcutHint("closePane"), run: () => run("closePane") },
     ] : []),
+    ...(Object.keys(LANGUAGES) as Lang[]).filter((l) => l !== lang).map((l) => (
+      { id: `lang-${l}`, label: tr("actions.language", { name: LANGUAGES[l] }), run: () => setLang(l) })),
   ];
 
   const tabTitle = (t: Tab) => {
     const p = t.panes.find((x) => x.key === t.focus) ?? t.panes[0];
-    return p.status ? `${p.name} · ${p.status}` : p.name;
+    return p.fingerprint ? `${p.name} · ${fingerprintText(tr, p.fingerprint)}` : p.name;
   };
 
   return (
@@ -162,13 +190,13 @@ export function App() {
           <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2">
             <span className="font-semibold tracking-tight">TermX</span>
             <button onClick={() => setPalette(true)} className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:text-neutral-200"
-              title="Buscar sesión o acción">{shortcutHint("palette")}</button>
+              title={tr("app.searchHint")}>{shortcutHint("palette")}</button>
           </div>
           <SessionTree nodes={nodes} onConnect={connectProfile} onEdit={setEditing} onChanged={refreshNodes} />
           <button onClick={() => setVaultOpen(true)}
             className="flex items-center gap-2 border-t border-neutral-800 px-3 py-2 text-left text-sm text-neutral-400 hover:text-neutral-200">
             <span className={unlocked ? "text-emerald-400" : "text-neutral-500"}>{unlocked ? "🔓" : "🔒"}</span>
-            Bóveda {unlocked ? "abierta" : "bloqueada"}
+            {unlocked ? tr("app.vaultOpen") : tr("app.vaultLocked")}
           </button>
         </aside>
 
@@ -180,17 +208,17 @@ export function App() {
                 <div key={t.key}
                   className={`flex shrink-0 items-center gap-2 rounded-t border-t-2 px-3 py-1.5 ${active === t.key ? "bg-neutral-950" : "text-neutral-400"}`}
                   style={{ borderTopColor: p.color ?? "transparent" }}>
-                  <button onClick={() => setActive(t.key)} title={p.closed ?? p.info ?? p.name}
+                  <button onClick={() => setActive(t.key)} title={p.closed ?? (p.opened ? openedText(tr, p.opened) : p.name)}
                     className={`max-w-xs truncate ${p.closed ? "line-through opacity-70" : ""}`}>
                     {p.connecting && <span className="mr-1 animate-pulse text-sky-400">●</span>}
                     {tabTitle(t)}{t.panes.length > 1 ? ` (${t.panes.length})` : ""}
                   </button>
-                  <button onClick={() => closeTab(t.key)} aria-label="Cerrar pestaña"
+                  <button onClick={() => closeTab(t.key)} aria-label={tr("app.closeTab")}
                     className="text-neutral-500 hover:text-neutral-200">×</button>
                 </div>
               );
             })}
-            <button onClick={() => setActive(null)} aria-label="Nueva sesión" title={`Conexión rápida (${shortcutHint("newTab")})`}
+            <button onClick={() => setActive(null)} aria-label={tr("app.newSession")} title={tr("app.quickConnectTitle", { key: shortcutHint("newTab") })}
               className={`px-3 py-1.5 ${active === null ? "text-sky-400" : "text-neutral-400"}`}>+</button>
           </nav>
 
@@ -210,8 +238,15 @@ export function App() {
           </main>
 
           <footer className="flex items-center justify-between gap-4 border-t border-neutral-800 bg-neutral-900 px-3 py-1 text-xs text-neutral-500">
-            <span className="truncate">{notice ?? focusedPane?.closed ?? focusedPane?.info ?? "Sin sesión activa"}</span>
-            {notice && <button onClick={() => setNotice(null)} className="hover:text-neutral-200">×</button>}
+            <span className="truncate">{notice ?? focusedPane?.closed ?? (focusedPane?.opened ? openedText(tr, focusedPane.opened) : tr("app.noActiveSession"))}</span>
+            <span className="flex shrink-0 items-center gap-3">
+              {notice && <button onClick={() => setNotice(null)} className="hover:text-neutral-200">×</button>}
+              <select aria-label={tr("app.language")} title={tr("app.language")} value={lang}
+                onChange={(e) => setLang(e.target.value as Lang)}
+                className="rounded border border-neutral-800 py-0.5 pl-1 text-xs">
+                {(Object.keys(LANGUAGES) as Lang[]).map((l) => <option key={l} value={l}>{LANGUAGES[l]}</option>)}
+              </select>
+            </span>
           </footer>
         </div>
       </div>

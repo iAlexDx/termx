@@ -4,6 +4,8 @@ import { asCmdError } from "../../ipc/error";
 import { profileAdd, profileUpdate, type AuthSetting, type ProfileNode, type Settings } from "../../ipc/profiles";
 import { vaultList, vaultStatus, type CredentialMeta } from "../../ipc/vault";
 import { useDialogs } from "../dialogs/Dialogs";
+import { useT } from "../../i18n";
+import { errorText } from "../../i18n/errors";
 import type { EditRequest } from "./SessionTree";
 import { VENDORS, inherited } from "./tree";
 
@@ -23,6 +25,7 @@ interface Props {
 
 /** Editor de carpeta o sesión. Lo que se deja vacío se hereda (se muestra de dónde). */
 export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
+  const t = useT();
   const dialogs = useDialogs();
   const node = request.mode === "edit" ? request.node : null;
   const kind = node?.kind ?? (request.mode === "new" ? request.kind : "session");
@@ -58,12 +61,12 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
 
   const inh = <K extends keyof Settings>(k: K, show: (v: NonNullable<Settings[K]>) => string, fallback: string) => {
     const i = inherited(nodes, parent, k);
-    return i && i.value !== undefined ? `${show(i.value as NonNullable<Settings[K]>)} (de ${i.from})` : fallback;
+    return i && i.value !== undefined ? t("editor.inheritedFrom", { value: show(i.value as NonNullable<Settings[K]>), from: i.from }) : fallback;
   };
-  const triLabel = (b: boolean) => (b ? "sí" : "no");
-  const credLabel = (id: string) => creds?.find((c) => c.id === id)?.label ?? "credencial de la bóveda";
+  const triLabel = (b: boolean) => (b ? t("common.yes") : t("common.no")).toLowerCase();
+  const credLabel = (id: string) => creds?.find((c) => c.id === id)?.label ?? t("editor.vaultCredential");
   const authLabel = (a: AuthSetting) =>
-    a.kind === "prompt" ? "preguntar contraseña" : a.kind === "vault" ? credLabel(a.credentialId) : `llave ${a.path}`;
+    a.kind === "prompt" ? t("editor.authPromptShort") : a.kind === "vault" ? credLabel(a.credentialId) : t("editor.authKey", { path: a.path });
 
   const build = (): Settings => {
     let auth: AuthSetting | undefined;
@@ -94,77 +97,79 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
       else await profileAdd(parent, kind, name, build());
       onSaved();
     } catch (err) {
-      setError(asCmdError(err).message);
+      setError(errorText(t, asCmdError(err)));
     }
   };
 
   const triSelect = (value: Tri, set: (t: Tri) => void, inheritedText: string) => (
     <select className={`${field} w-full`} value={value} onChange={(e) => set(e.target.value as Tri)}>
-      <option value="">Heredar: {inheritedText}</option>
-      <option value="yes">Sí</option>
-      <option value="no">No</option>
+      <option value="">{t("editor.inherit", { value: inheritedText })}</option>
+      <option value="yes">{t("common.yes")}</option>
+      <option value="no">{t("common.no")}</option>
     </select>
   );
 
-  const title = node ? `Editar ${kind === "folder" ? "carpeta" : "sesión"}` : kind === "folder" ? "Nueva carpeta" : "Nueva sesión";
+  const title = node
+    ? t(kind === "folder" ? "editor.editFolder" : "editor.editSession")
+    : t(kind === "folder" ? "editor.newFolder" : "editor.newSession");
   const parentName = parent ? nodes.find((n) => n.id === parent)?.name : null;
 
   return (
     <Modal title={title} onClose={onClose} wide>
       <form onSubmit={submit} className="space-y-3">
         <p className="text-xs text-neutral-500">
-          {parentName ? `Dentro de «${parentName}». ` : "En la raíz. "}
-          Los campos vacíos se heredan de las carpetas superiores
-          {kind === "folder" ? " y lo que fijes aquí lo heredan las sesiones de dentro." : "."}
+          {parentName ? t("editor.inside", { name: parentName }) : t("editor.atRoot")}
+          {t("editor.inheritNote")}
+          {kind === "folder" ? t("editor.inheritNoteFolder") : "."}
         </p>
         <div className="grid grid-cols-3 gap-3">
-          <Label text="Nombre"><input className={input} autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></Label>
-          <Label text="Host o IP">
+          <Label text={t("editor.name")}><input className={input} autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></Label>
+          <Label text={t("editor.host")}>
             <input className={input} value={host} onChange={(e) => setHost(e.target.value)}
-              placeholder={inh("host", (v) => v, kind === "session" ? "obligatorio" : "—")} required={kind === "session" && !inherited(nodes, parent, "host")} />
+              placeholder={inh("host", (v) => v, kind === "session" ? t("editor.required") : "—")} required={kind === "session" && !inherited(nodes, parent, "host")} />
           </Label>
-          <Label text="Puerto">
+          <Label text={t("editor.port")}>
             <input className={input} type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)}
               placeholder={inh("port", (v) => String(v), "22")} />
           </Label>
-          <Label text="Usuario">
+          <Label text={t("editor.username")}>
             <input className={input} value={username} onChange={(e) => setUsername(e.target.value)}
-              placeholder={inh("username", (v) => v, "el de la credencial o preguntar")} />
+              placeholder={inh("username", (v) => v, t("editor.usernameDefault"))} />
           </Label>
-          <Label text="Autenticación">
+          <Label text={t("editor.auth")}>
             <select className={`${field} w-full`} value={authMode} onChange={(e) => setAuthMode(e.target.value as AuthMode)}>
-              <option value="">Heredar: {inh("auth", authLabel, "preguntar contraseña")}</option>
-              <option value="prompt">Preguntar contraseña al conectar</option>
-              <option value="vault">Credencial de la bóveda</option>
-              <option value="keyFile">Llave en disco</option>
+              <option value="">{t("editor.inherit", { value: inh("auth", authLabel, t("editor.authPromptShort")) })}</option>
+              <option value="prompt">{t("editor.authPrompt")}</option>
+              <option value="vault">{t("editor.authVault")}</option>
+              <option value="keyFile">{t("editor.authKeyFile")}</option>
             </select>
           </Label>
-          <Label text="Algoritmos legacy">{triSelect(legacy, setLegacy, inh("legacyAlgorithms", triLabel, "no"))}</Label>
+          <Label text={t("editor.legacy")}>{triSelect(legacy, setLegacy, inh("legacyAlgorithms", triLabel, triLabel(false)))}</Label>
         </div>
 
         {authMode === "vault" && (
           creds ? (
-            <Label text="Credencial">
+            <Label text={t("editor.credential")}>
               <select className={`${field} w-full`} required value={credentialId} onChange={(e) => setCredentialId(e.target.value)}>
-                <option value="">Elige una credencial…</option>
+                <option value="">{t("editor.chooseCredential")}</option>
                 {creds.map((c) => (
-                  <option key={c.id} value={c.id}>{c.label} · {c.kind === "password" ? "contraseña" : "llave"}{c.username ? ` · ${c.username}` : ""}</option>
+                  <option key={c.id} value={c.id}>{c.label} · {c.kind === "password" ? t("editor.kindPassword") : t("editor.kindKey")}{c.username ? ` · ${c.username}` : ""}</option>
                 ))}
               </select>
             </Label>
           ) : (
             <button type="button" className={btn}
-              onClick={async () => { if (await dialogs.unlockVault("Desbloquea la bóveda para elegir una credencial.")) await loadCreds(); }}>
-              Desbloquear bóveda para elegir credencial
+              onClick={async () => { if (await dialogs.unlockVault(t("editor.unlockReason"))) await loadCreds(); }}>
+              {t("editor.unlockToChoose")}
             </button>
           )
         )}
         {authMode === "keyFile" && (
           <div className="grid grid-cols-2 gap-3">
-            <Label text="Ruta de la llave"><input className={input} required value={keyPath} onChange={(e) => setKeyPath(e.target.value)} /></Label>
-            <Label text="Passphrase (credencial de la bóveda, opcional)">
+            <Label text={t("editor.keyPath")}><input className={input} required value={keyPath} onChange={(e) => setKeyPath(e.target.value)} /></Label>
+            <Label text={t("editor.passphraseCred")}>
               <select className={`${field} w-full`} value={passCred} onChange={(e) => setPassCred(e.target.value)}>
-                <option value="">Sin passphrase</option>
+                <option value="">{t("editor.noPassphrase")}</option>
                 {(creds ?? []).filter((c) => c.kind === "password").map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </Label>
@@ -172,39 +177,39 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
         )}
 
         <div className="grid grid-cols-3 gap-3">
-          <Label text="Fabricante (fingerprint manual)">
+          <Label text={t("editor.vendor")}>
             <select className={`${field} w-full`} value={vendor} onChange={(e) => setVendor(e.target.value)}>
-              <option value="">{`Heredar: ${inh("device", (d) => VENDORS.find((v) => v.vendor === d.vendor)?.label ?? d.vendor, "detección automática")}`}</option>
+              <option value="">{t("editor.inherit", { value: inh("device", (d) => VENDORS.find((v) => v.vendor === d.vendor)?.label ?? d.vendor, t("editor.autoDetect")) })}</option>
               {VENDORS.map((v) => <option key={v.vendor} value={v.vendor}>{v.label}</option>)}
             </select>
           </Label>
-          <Label text="Log con marcas de tiempo">{triSelect(logging, setLogging, inh("logging", triLabel, "no"))}</Label>
-          <Label text="Reconectar si se cae">{triSelect(autoReconnect, setAutoReconnect, inh("autoReconnect", triLabel, "no"))}</Label>
-          <Label text="Carpeta de logs">
-            <input className={input} value={logDir} onChange={(e) => setLogDir(e.target.value)} placeholder={inh("logDir", (v) => v, "la de TermX")} />
+          <Label text={t("editor.logging")}>{triSelect(logging, setLogging, inh("logging", triLabel, triLabel(false)))}</Label>
+          <Label text={t("editor.autoReconnect")}>{triSelect(autoReconnect, setAutoReconnect, inh("autoReconnect", triLabel, triLabel(false)))}</Label>
+          <Label text={t("editor.logDir")}>
+            <input className={input} value={logDir} onChange={(e) => setLogDir(e.target.value)} placeholder={inh("logDir", (v) => v, t("editor.logDirDefault"))} />
           </Label>
-          <Label text="Keepalive (s, 0 = off)">
+          <Label text={t("editor.keepalive")}>
             <input className={input} type="number" min={0} value={keepalive} onChange={(e) => setKeepalive(e.target.value)}
               placeholder={inh("keepaliveSecs", (v) => String(v), "30")} />
           </Label>
-          <Label text="Color de pestaña">
+          <Label text={t("editor.color")}>
             <div className="flex gap-2">
               <input type="color" className="h-8 w-10 rounded bg-transparent" value={color || "#525252"} onChange={(e) => setColor(e.target.value)} />
-              <input className={input} value={color} onChange={(e) => setColor(e.target.value)} placeholder={inh("color", (v) => v, "ninguno")} />
+              <input className={input} value={color} onChange={(e) => setColor(e.target.value)} placeholder={inh("color", (v) => v, t("common.none"))} />
             </div>
           </Label>
         </div>
         {vendor && (
           <label className="flex items-center gap-2 text-sm text-neutral-400">
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-            Forzar el fabricante aunque el prompt diga otra cosa (bastiones, prompts engañosos)
+            {t("editor.force")}
           </label>
         )}
-        <Label text="Notas"><textarea className={`${input} h-14`} value={notes} onChange={(e) => setNotes(e.target.value)} /></Label>
+        <Label text={t("editor.notes")}><textarea className={`${input} h-14`} value={notes} onChange={(e) => setNotes(e.target.value)} /></Label>
         {error && <p className="text-sm text-red-400">{error}</p>}
         <div className="flex justify-end gap-2">
-          <button type="button" className={btn} onClick={onClose}>Cancelar</button>
-          <button type="submit" className={btnPrimary}>Guardar</button>
+          <button type="button" className={btn} onClick={onClose}>{t("common.cancel")}</button>
+          <button type="submit" className={btnPrimary}>{t("common.save")}</button>
         </div>
       </form>
     </Modal>

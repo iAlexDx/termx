@@ -81,6 +81,10 @@ const sess = await wd("POST", "/session", caps);
 sid = sess.sessionId;
 try {
   await wd("POST", s("/window/rect"), { width: 1360, height: 820 }).catch(() => {});
+  // Las aserciones usan los textos en español: fijar el idioma (si no, sale el del sistema).
+  await waitFind(() => css("#root nav"), 20000);
+  await exec(`localStorage.setItem("termx.lang", "es"); location.reload();`);
+  await sleep(500);
   await waitFind(() => xp(`//h1[contains(., "Conexión rápida")]`), 20000);
   await sleep(500);
   await shot("01-inicio");
@@ -182,6 +186,15 @@ try {
   }, 20000);
   await sleep(500);
   await shot("10-reconectado");
+
+  // Cambiar a inglés desde el selector de la barra de estado: la UI entera cambia al momento.
+  await setInput(await css('footer select'), "en");
+  await waitFind(() => xp(`//span[normalize-space(.)="Sessions"]`));
+  await waitFind(() => xp(`//button[contains(., "Vault unlocked")]`));
+  const lang = await exec(`return [document.documentElement.lang, localStorage.getItem("termx.lang")]`);
+  if (lang.join() !== "en,en") throw new Error(`idioma no guardado: ${lang}`);
+  await sleep(300);
+  await shot("11-ingles");
 
   const logs = readdirSync(`${DATA}/logs`);
   console.log("logs:", logs);

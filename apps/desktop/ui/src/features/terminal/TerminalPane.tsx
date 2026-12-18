@@ -5,14 +5,18 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { asCmdError } from "../../ipc/error";
 import {
   ackSession, closeSession, openSession, resizeSession, writeSession,
-  type CloseReason, type SessionEvent, type Target,
+  type CloseReason, type Fingerprint, type OpenedSession, type SessionEvent, type Target,
 } from "../../ipc/session";
 import { useDialogs } from "../dialogs/Dialogs";
+import { useT, type Translate } from "../../i18n";
+import { errorText } from "../../i18n/errors";
 
 export interface PaneState {
   title?: string;
-  status?: string;
-  info?: string;
+  /** Último fingerprint: la UI lo muestra en el idioma activo. */
+  fingerprint?: Fingerprint;
+  /** Datos de la conexión abierta (banner, huella, log); el texto lo arma la UI. */
+  opened?: OpenedSession;
   closed?: string;
   connecting?: boolean;
 }
@@ -32,10 +36,10 @@ interface Props {
 const ACK_EVERY = 128 * 1024;
 const RETRY_DELAYS = [1, 2, 5, 10, 20]; // segundos
 
-const reasonText = (r: CloseReason, code: number | null) =>
-  r === "exited" ? `sesión cerrada por el equipo (exit ${code ?? "?"})`
-  : r === "connectionLost" ? "conexión perdida"
-  : "sesión cerrada";
+const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
+  r === "exited" ? tr("terminal.closedExited", { code: code ?? "?" })
+  : r === "connectionLost" ? tr("terminal.closedLost")
+  : tr("terminal.closedLocal");
 
 /**
  * Un panel = un xterm.js + una sesión SSH en Rust. El terminal (y su scrollback) vive
@@ -43,14 +47,15 @@ const reasonText = (r: CloseReason, code: number | null) =>
  */
 export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut }: Props) {
   const dialogs = useDialogs();
+  const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
   const connectRef = useRef<() => void>(() => {});
-  const cbs = useRef({ onState, onShortcut });
-  cbs.current = { onState, onShortcut };
+  const cbs = useRef({ onState, onShortcut, tr: t });
+  cbs.current = { onState, onShortcut, tr: t };
   const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
 
   useEffect(() => {
@@ -117,13 +122,13 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       const onEvent = (ev: SessionEvent) => {
         if (disposed || gen !== generation) return;
         if (ev.type === "fingerprint") {
-          cbs.current.onState({ status: ev.status.replace(/^TermX · /, "") });
+          cbs.current.onState({ fingerprint: ev.fingerprint });
           return;
         }
         flushAck();
         sessionId.current = null;
         phase = "closed";
-        const text = reasonText(ev.reason, ev.exitStatus);
+        const text = reasonText(cbs.current.tr, ev.reason, ev.exitStatus);
         term.writeln(`\r\n\x1b[2m[${text}]\x1b[0m`);
         cbs.current.onState({ closed: text, connecting: false });
         if (ev.reason === "connectionLost" && autoReconnect && retry < RETRY_DELAYS.length) {
@@ -147,35 +152,34 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
           sessionId.current = opened.id;
           phase = "open";
           retry = 0;
-          const log = opened.logPath ? ` · log ${opened.logPath}` : "";
-          cbs.current.onState({
-            connecting: false,
-            info: `${opened.banner} · llave del host ${opened.hostFingerprint ?? "?"}${log}`,
-          });
-          if (opened.logError) term.writeln(`\x1b[33m[no se pudo abrir el log: ${opened.logError}]\x1b[0m`);
+          const tr = cbs.current.tr;
+          cbs.current.onState({ connecting: false, opened });
+          if (opened.logError) term.writeln(`\x1b[33m[${tr("terminal.logFailed", { error: opened.logError })}]\x1b[0m`);
           if (focused) term.focus();
           return;
         } catch (err) {
           if (disposed || gen !== generation) return;
           const e = asCmdError(err);
+          const tr = cbs.current.tr;
           // Lo que falta se pregunta y se reintenta sin cerrar la pestaña.
           if (t.kind === "profile" && e.code === "vaultLocked") {
-            if (await dialogs.unlockVault("Esta sesión usa una credencial de la bóveda.")) continue;
+            if (await dialogs.unlockVault(tr("terminal.vaultNeeded"))) continue;
           } else if (t.kind === "profile" && e.code === "needsUsername") {
-            const u = await dialogs.prompt({ title: "Usuario", label: "Usuario para esta sesión" });
+            const u = await dialogs.prompt({ title: tr("terminal.usernameTitle"), label: tr("terminal.usernameLabel") });
             if (u) { asked = { ...asked, username: u }; t = { ...t, username: u }; continue; }
           } else if (t.kind === "profile" && (e.code === "needsPassword" || (e.code === "authRejected" && asked.password))) {
             const p = await dialogs.prompt({
-              title: "Contraseña",
-              label: e.code === "authRejected" ? "Contraseña rechazada. Inténtalo de nuevo:" : "Contraseña SSH",
+              title: tr("terminal.passwordTitle"),
+              label: e.code === "authRejected" ? tr("terminal.passwordRejected") : tr("terminal.passwordLabel"),
               secret: true,
             });
             if (p !== null) { asked = { ...asked, password: p }; t = { ...t, password: p }; continue; }
           }
           phase = "closed";
-          term.writeln(`\x1b[31mNo se pudo conectar: ${e.message}\x1b[0m`);
-          cbs.current.onState({ connecting: false, closed: e.message });
-          setClosed({ text: e.message });
+          const msg = errorText(tr, e);
+          term.writeln(`\x1b[31m${tr("terminal.connectFailed", { error: msg })}\x1b[0m`);
+          cbs.current.onState({ connecting: false, closed: msg });
+          setClosed({ text: msg });
           return;
         }
       }
@@ -247,10 +251,10 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
         <div className="absolute bottom-3 right-3 flex items-center gap-3 rounded border border-neutral-700 bg-neutral-900/95 px-3 py-2 text-sm shadow-lg">
           <span className="text-neutral-300">
             {closed.text}
-            {closed.retryIn !== undefined && ` · reintentando en ${closed.retryIn} s`}
+            {closed.retryIn !== undefined && t("terminal.retryIn", { s: closed.retryIn })}
           </span>
           <button className="rounded bg-sky-600 px-2 py-1 text-xs font-medium hover:bg-sky-500"
-            onClick={() => connectRef.current()}>Reconectar (Enter)</button>
+            onClick={() => connectRef.current()}>{t("terminal.reconnect")}</button>
         </div>
       )}
     </div>
