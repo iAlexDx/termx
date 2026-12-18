@@ -223,3 +223,232 @@ fn save_and_load_roundtrip() {
         "solo se guarda lo definido"
     );
 }
+
+// ───────────── Fase 2: protocolo, bastiones, túneles y serie ─────────────
+
+fn session(s: &mut ProfileStore, parent: Option<&str>, name: &str, settings: Settings) -> NodeId {
+    s.add(parent, NodeKind::Session, name, settings).unwrap()
+}
+
+fn host(h: &str) -> Settings {
+    Settings {
+        host: Some(h.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn protocol_sets_default_port_and_serial_needs_no_host() {
+    let mut s = ProfileStore::default();
+    let telnet = session(
+        &mut s,
+        None,
+        "switch viejo",
+        Settings {
+            protocol: Some(Protocol::Telnet),
+            ..host("10.0.0.9")
+        },
+    );
+    let r = s.resolve(&telnet).unwrap();
+    assert_eq!((r.protocol, r.port), (Protocol::Telnet, 23));
+
+    let serial = session(
+        &mut s,
+        None,
+        "consola",
+        Settings {
+            protocol: Some(Protocol::Serial),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(
+        s.resolve(&serial),
+        Err(ProfileError::MissingSerialPort)
+    ));
+    let mut settings = s.get(&serial).unwrap().settings.clone();
+    settings.serial = Some(SerialSettings {
+        port: "/dev/ttyUSB0".into(),
+        ..Default::default()
+    });
+    s.update(&serial, "consola", settings, String::new())
+        .unwrap();
+    let r = s.resolve(&serial).unwrap();
+    assert_eq!(r.host, "");
+    assert_eq!(r.serial.unwrap().baud_rate, 9600);
+}
+
+#[test]
+fn jump_chain_is_inherited_ordered_and_breakable() {
+    let mut s = ProfileStore::default();
+    let edge = session(&mut s, None, "bastion-edge", host("203.0.113.10"));
+    let inner = session(
+        &mut s,
+        None,
+        "bastion-dc",
+        Settings {
+            jump: Some(edge.clone()),
+            ..host("10.10.0.5")
+        },
+    );
+    let dc = s
+        .add(
+            None,
+            NodeKind::Folder,
+            "DC",
+            Settings {
+                jump: Some(inner.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let rt = session(&mut s, Some(&dc), "rt-01", host("10.20.0.1"));
+    let direct = session(
+        &mut s,
+        Some(&dc),
+        "oob",
+        Settings {
+            jump: Some(String::new()),
+            ..host("192.0.2.1")
+        },
+    );
+
+    let r = s.resolve(&rt).unwrap();
+    assert_eq!(r.jump.as_deref(), Some(inner.as_str()));
+    assert!(matches!(r.sources["jump"], Source::Inherited { .. }));
+    let chain: Vec<_> = s
+        .resolve_jumps(&rt)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(
+        chain,
+        ["bastion-edge", "bastion-dc"],
+        "del primero al último salto"
+    );
+    assert!(
+        s.resolve_jumps(&direct).unwrap().is_empty(),
+        "\"\" corta la herencia"
+    );
+    // El propio bastión hereda de la raíz: no se apunta a sí mismo.
+    assert!(s.resolve_jumps(&edge).unwrap().is_empty());
+}
+
+#[test]
+fn jump_errors() {
+    let mut s = ProfileStore::default();
+    let a = session(&mut s, None, "a", host("a"));
+    let b = session(
+        &mut s,
+        None,
+        "b",
+        Settings {
+            jump: Some(a.clone()),
+            ..host("b")
+        },
+    );
+    // Ciclo a → b → a
+    let mut sa = s.get(&a).unwrap().settings.clone();
+    sa.jump = Some(b.clone());
+    s.update(&a, "a", sa, String::new()).unwrap();
+    assert!(matches!(
+        s.resolve_jumps(&b),
+        Err(ProfileError::JumpCycle(_))
+    ));
+
+    // Bastión Telnet
+    let t = session(
+        &mut s,
+        None,
+        "t",
+        Settings {
+            protocol: Some(Protocol::Telnet),
+            ..host("t")
+        },
+    );
+    let via_t = session(
+        &mut s,
+        None,
+        "via-t",
+        Settings {
+            jump: Some(t),
+            ..host("x")
+        },
+    );
+    assert!(matches!(
+        s.resolve_jumps(&via_t),
+        Err(ProfileError::JumpNotSsh(_))
+    ));
+
+    // Bastión borrado
+    let gone = session(&mut s, None, "gone", host("g"));
+    let orphan = session(
+        &mut s,
+        None,
+        "orphan",
+        Settings {
+            jump: Some(gone.clone()),
+            ..host("o")
+        },
+    );
+    s.remove(&gone).unwrap();
+    assert!(matches!(
+        s.resolve_jumps(&orphan),
+        Err(ProfileError::JumpMissing(_))
+    ));
+}
+
+#[test]
+fn tunnels_are_validated_and_inherited() {
+    let mut s = ProfileStore::default();
+    let web = TunnelSpec {
+        kind: TunnelKind::Local,
+        bind_addr: String::new(),
+        bind_port: 8443,
+        dest_host: "10.0.0.5".into(),
+        dest_port: 443,
+    };
+    let folder = s
+        .add(
+            None,
+            NodeKind::Folder,
+            "Lab",
+            Settings {
+                tunnels: Some(vec![web.clone()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let rt = session(&mut s, Some(&folder), "rt", host("r"));
+    assert_eq!(s.resolve(&rt).unwrap().tunnels, [web.clone()]);
+
+    let bad = TunnelSpec {
+        dest_host: String::new(),
+        ..web.clone()
+    };
+    let err = s
+        .add(
+            None,
+            NodeKind::Session,
+            "x",
+            Settings {
+                tunnels: Some(vec![bad]),
+                ..host("x")
+            },
+        )
+        .err()
+        .unwrap();
+    assert!(matches!(err, ProfileError::InvalidTunnel(_)));
+    let socks = TunnelSpec {
+        kind: TunnelKind::Dynamic,
+        bind_addr: String::new(),
+        bind_port: 1080,
+        dest_host: String::new(),
+        dest_port: 0,
+    };
+    assert!(socks.validate().is_ok());
+    // JSON estable para la UI.
+    let json = serde_json::to_value(&socks).unwrap();
+    assert_eq!(json["kind"], "dynamic");
+    assert_eq!(json["bindPort"], 1080);
+}

@@ -100,7 +100,11 @@ struct Flow {
 #[derive(Debug, Clone)]
 pub enum Target {
     Ssh(SshConfig),
-    Telnet(TelnetConfig),
+    /// `via`: bastión SSH (con sus propios saltos) desde el que se abre el Telnet.
+    Telnet {
+        cfg: TelnetConfig,
+        via: Option<SshConfig>,
+    },
     Serial(SerialConfig),
 }
 
@@ -108,7 +112,7 @@ impl Target {
     pub fn protocol(&self) -> Protocol {
         match self {
             Self::Ssh(_) => Protocol::Ssh,
-            Self::Telnet(_) => Protocol::Telnet,
+            Self::Telnet { .. } => Protocol::Telnet,
             Self::Serial(_) => Protocol::Serial,
         }
     }
@@ -165,7 +169,8 @@ enum Writer {
 /// Cierre según el transporte.
 enum Closer {
     Ssh(Arc<SshConnection>),
-    Telnet(TelnetCloser),
+    /// La conexión al bastión, si el Telnet va por SSH.
+    Telnet(TelnetCloser, Option<Arc<SshConnection>>),
     Serial(SerialCloser),
 }
 
@@ -175,7 +180,12 @@ impl Closer {
             Self::Ssh(conn) => {
                 let _ = conn.disconnect().await;
             }
-            Self::Telnet(t) => t.close().await,
+            Self::Telnet(t, bastion) => {
+                t.close().await;
+                if let Some(conn) = bastion {
+                    let _ = conn.disconnect().await;
+                }
+            }
             Self::Serial(s) => s.close(),
         }
     }
@@ -235,19 +245,41 @@ pub async fn open_target(
                 header,
             )
         }
-        Target::Telnet(cfg) => {
-            let t = termx_telnet::connect(cfg, opts.cols, opts.rows).await?;
-            let closer = t.closer();
-            let banner = format!("Telnet {}:{}", cfg.host, cfg.port);
+        Target::Telnet { cfg, via } => {
+            let mut banner = format!("Telnet {}:{}", cfg.host, cfg.port);
+            let (t, bastion) = match via {
+                None => (
+                    termx_telnet::connect(cfg, opts.cols, opts.rows).await?,
+                    None,
+                ),
+                Some(ssh) => {
+                    let conn = Arc::new(SshConnection::connect(ssh).await?);
+                    let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+                    let stream = conn
+                        .open_direct_tcpip(&cfg.host, cfg.port, local)
+                        .await
+                        .map_err(|e| SshError::Jump {
+                            hop: ssh.label(),
+                            source: Box::new(e),
+                        })?;
+                    banner = format!("{banner} (vía {})", ssh.label());
+                    (
+                        termx_telnet::connect_stream(stream, cfg, opts.cols, opts.rows),
+                        Some(conn),
+                    )
+                }
+            };
+            let jumps = bastion.as_ref().map_or(0, |c| c.jump_count() + 1);
             let header = format!("--- TermX: {banner}");
+            let closer = t.closer();
             (
                 t.events,
                 Writer::Telnet(t.writer),
-                Closer::Telnet(closer),
+                Closer::Telnet(closer, bastion),
                 None,
                 banner,
                 None,
-                0,
+                jumps,
                 header,
             )
         }

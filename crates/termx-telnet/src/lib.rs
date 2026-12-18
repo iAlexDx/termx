@@ -459,7 +459,16 @@ pub async fn connect(cfg: &TelnetConfig, cols: u32, rows: u32) -> Result<TelnetS
         source,
     })?;
     let _ = stream.set_nodelay(true);
-    let (mut rd, mut wr) = stream.into_split();
+    Ok(connect_stream(stream, cfg, cols, rows))
+}
+
+/// Telnet sobre cualquier flujo ya abierto, p. ej. un canal `direct-tcpip` de un
+/// bastión SSH (equipos viejos solo accesibles por Telnet desde la red de gestión).
+pub fn connect_stream<S>(stream: S, cfg: &TelnetConfig, cols: u32, rows: u32) -> TelnetSession
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
+{
+    let (mut rd, mut wr) = tokio::io::split(stream);
 
     let neg = Arc::new(Mutex::new(Negotiator::new(
         &cfg.term,
@@ -528,11 +537,11 @@ pub async fn connect(cfg: &TelnetConfig, cols: u32, rows: u32) -> Result<TelnetS
             .await;
     });
 
-    Ok(TelnetSession {
+    TelnetSession {
         events: ev_rx,
         writer: TelnetWriter { tx: out_tx, neg },
         reader: reader.abort_handle(),
-    })
+    }
 }
 
 #[cfg(test)]

@@ -51,6 +51,7 @@ enum Transport {
     Ssh,
     SshTwoJumps,
     Telnet,
+    TelnetViaJump,
     #[cfg(target_os = "linux")]
     Serial,
 }
@@ -59,6 +60,7 @@ const TRANSPORTS: &[Transport] = &[
     Transport::Ssh,
     Transport::SshTwoJumps,
     Transport::Telnet,
+    Transport::TelnetViaJump,
     #[cfg(target_os = "linux")]
     Transport::Serial,
 ];
@@ -113,14 +115,18 @@ async fn open(
             cfg.jump = vec![ssh(b1), ssh(b2)];
             Target::Ssh(cfg)
         }
-        Transport::Telnet => {
+        Transport::Telnet | Transport::TelnetViaJump => {
             let t = sim::spawn_telnet(persona, 0).await.unwrap();
             let mut cfg = TelnetConfig::new("127.0.0.1", t.port);
             cfg.login = Some(Login {
                 username: Some("netops".into()),
                 password: Some("lab".into()),
             });
-            Target::Telnet(cfg)
+            let via = match transport {
+                Transport::TelnetViaJump => Some(ssh(sim::spawn(Persona::Linux, 0).await.unwrap())),
+                _ => None,
+            };
+            Target::Telnet { cfg, via }
         }
         #[cfg(target_os = "linux")]
         Transport::Serial => Target::Serial(termx_serial::SerialConfig::new(
@@ -239,9 +245,10 @@ async fn telnet_negotiates_window_term_and_autologin() {
         rows: 40,
         ..Default::default()
     };
-    let session = termx_session::open_target(Target::Telnet(cfg), opts, ChannelSink(tx))
-        .await
-        .unwrap();
+    let session =
+        termx_session::open_target(Target::Telnet { cfg, via: None }, opts, ChannelSink(tx))
+            .await
+            .unwrap();
     assert_eq!(session.info.protocol, "telnet");
     assert!(session.ssh().is_none(), "Telnet no ofrece SFTP ni túneles");
     let mut screen = String::new();
