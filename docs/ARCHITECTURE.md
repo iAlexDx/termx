@@ -1,6 +1,6 @@
 # TermX · Arquitectura, plan y prueba de concepto
 
-> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 21 tests en verde, incluida una sesión SSH real contra un simulador de equipos.
+> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 25 tests en verde, incluida una sesión SSH real contra un simulador de equipos, y la Fase 0 ya tiene la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux.
 
 ## 1. Validación del stack tecnológico
 
@@ -91,16 +91,16 @@ termx/
 ├── Cargo.toml                    ✅ workspace (edición 2024, perfil release optimizado)
 ├── package.json · pnpm-workspace.yaml
 ├── apps/
-│   ├── desktop/                  # aplicación Tauri v2
-│   │   ├── src-tauri/
-│   │   │   ├── tauri.conf.json
-│   │   │   ├── capabilities/     # permisos por ventana (principio de mínimo privilegio)
+│   ├── desktop/                  ✅ aplicación Tauri v2 (esqueleto Fase 0)
+│   │   ├── src-tauri/            ✅
+│   │   │   ├── tauri.conf.json   ✅
+│   │   │   ├── capabilities/     ✅ permisos por ventana (principio de mínimo privilegio)
 │   │   │   └── src/
 │   │   │       ├── main.rs · lib.rs      # builder, plugins, AppState
-│   │   │       ├── state.rs              # SessionManager, Vault, AiController, License
-│   │   │       ├── commands/             # capa fina: session, sftp, vault, ai, settings
+│   │   │       ├── state.rs              ✅ sesiones abiertas · luego Vault, AiController, License
+│   │   │       ├── commands/             ✅ session · luego sftp, vault, ai, settings
 │   │   │       └── ipc/                  # batcher + Channel<bytes>, tipos exportados a TS
-│   │   └── ui/                   # Vite + React 19 + TypeScript + Tailwind 4
+│   │   └── ui/                   ✅ Vite + React 19 + TypeScript + Tailwind 4
 │   │       └── src/
 │   │           ├── app/                  # layout, rutas, providers, atajos globales
 │   │           ├── features/
@@ -114,7 +114,7 @@ termx/
 │   └── termx-poc/                ✅ CLI de la PoC + simulador SSH de equipos
 ├── crates/
 │   ├── termx-core/               # tipos de dominio, SessionId, eventos, trait Transport
-│   ├── termx-session/            # SessionManager (actores), perfiles, herencia
+│   ├── termx-session/            ✅ sesión SSH/PTY + actor de fingerprinting + salida agrupada · luego perfiles, herencia
 │   ├── termx-ssh/                ✅ russh: auth, PTY, banner, legacy · luego ProxyJump y túneles
 │   ├── termx-sftp/               # russh-sftp
 │   ├── termx-serial/             # tokio-serial
@@ -125,11 +125,12 @@ termx/
 │   ├── termx-scripting/          # Lua embebido (mlua) + Python externo vía JSON-RPC
 │   ├── termx-vault/              # Argon2id + AES-256-GCM, zeroize, exportación portable
 │   ├── termx-license/            # licencias firmadas Ed25519, verificación offline, tiers
+│   ├── termx-testkit/            ✅ simulador SSH de equipos para tests y desarrollo
 │   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo
 │       └── src/providers/        ✅ ollama.rs · openai_compat.rs (LM Studio, llama.cpp)
 ├── samples/                      ✅ capturas de consola para `termx-poc replay` y tests
 ├── docs/                         ✅ este documento · ADRs
-└── .github/workflows/ci.yml      # build + test en Windows, macOS y Linux
+└── .github/workflows/          ✅ ci.yml (fmt, clippy, tests en 3 SO) · bundle.yml (instaladores de prueba)
 ```
 
 Por qué así: cada protocolo y cada capacidad es un crate independiente que se prueba sin UI. `apps/desktop` solo compone. Los *tiers* comerciales se aplican en dos niveles: features de Cargo para lo que no se distribuye en un binario y un `LicenseGate` en runtime para lo que se desbloquea con licencia.
@@ -140,7 +141,7 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 
 | Fase | Duración | Entrega | Criterio de salida |
 |---|---|---|---|
-| **0 · Cimientos** | 1–2 sem | Workspace, CI en 3 SO, esqueleto Tauri con una pestaña xterm.js conectada a `termx-ssh` (✅ backend ya hecho en la PoC) | Conecta a un Linux y a un Cisco reales desde la app |
+| **0 · Cimientos** | 1–2 sem | ✅ Workspace, ✅ CI en 3 SO, ✅ esqueleto Tauri con pestañas xterm.js conectadas a `termx-ssh` | ⏳ Conecta a un Linux y a un Cisco reales desde la app (pendiente de probar con equipos) |
 | **1 · MVP núcleo SSH ultrarrápido** | 6–8 sem | Password y llaves (Ed25519, RSA), pestañas, split panes, árbol de sesiones con herencia, Ctrl+K, `known_hosts`, bóveda v1, logging con timestamps, reconexión, modo legacy | 50 pestañas abiertas < 300 MB; `cat` de 1 GB sin congelar la UI; sesión abierta < 1 s en LAN |
 | **2 · Conectividad** | 5–6 sem | ProxyJump/bastion encadenado, port forwarding L/R/D, panel SFTP con drag & drop, Serial, Telnet, barra de snippets | Matriz de pruebas con los 7 fabricantes objetivo en verde |
 | **3 · Inteligencia pasiva** | 4–5 sem | Fingerprinting integrado (distintivo, color de pestaña), resaltado regex en tiempo real, Multi-Exec con advertencias (sesiones en modo config, fabricantes mezclados) | ≥ 95 % de aciertos sobre la batería de capturas en `samples/` |
@@ -149,6 +150,20 @@ Estimaciones para 1–2 desarrolladores a tiempo completo; ajustar según el equ
 | **V2** | continuo | Sincronización cifrada de extremo a extremo, equipos y bóvedas compartidas, SSO, grabación y auditoría de sesiones, adaptadores IA externos con sanitización obligatoria, reglas de fingerprint y resaltado compartibles | — |
 
 **Reparto sugerido por niveles:** Free = SSH, Telnet, Serial, SFTP, pestañas, bóveda local, fingerprinting. Pro = Multi-Exec, scripting, túneles guardados, logging avanzado, copiloto IA local. Enterprise = sincronización y bóvedas de equipo, políticas centralizadas, auditoría, SSO, proveedores IA corporativos.
+
+### Estado de la Fase 0
+
+| Punto | Estado |
+|---|---|
+| Workspace Cargo | ✅ 7 crates: `termx-ssh`, `termx-fingerprint`, `termx-ai`, `termx-session`, `termx-testkit`, `termx-poc`, `termx-desktop` |
+| CI en 3 SO | ✅ `.github/workflows/ci.yml`: `cargo fmt --check`, `clippy -D warnings`, tests y build sin IA en Ubuntu, Windows y macOS; la UI se tipa y compila en los tres |
+| Instaladores de prueba | ✅ `.github/workflows/bundle.yml` (manual o en push a `main`): `.deb`/`.AppImage`, `.msi`/`.exe` y `.dmg` **sin firmar**, como artefactos de Actions |
+| Esqueleto Tauri + xterm.js | ✅ `apps/desktop`: formulario de conexión rápida (password o llave, modo legacy), pestañas, xterm.js con WebGL y `fit`, título de pestaña con el fingerprint en vivo |
+| Salida sin JSON | ✅ La salida viaja por `ipc::Channel` como `InvokeResponseBody::Raw` (ArrayBuffer), agrupada en lotes de hasta 64 KiB |
+| Probado contra el simulador | ✅ App real en Linux (Xvfb) contra `termx-fake-device --persona cisco`: `enable` → `conf t` → error → `exit`; la pestaña pasa a `Cisco CiscoIos · modo Config · LAB-RT01` y muestra el cierre |
+| Criterio de salida | ⏳ Conectar desde la app a un Linux y a un Cisco **reales** (necesita equipos) |
+
+Fuera de la Fase 0 a propósito: `known_hosts` (la app acepta cualquier llave de host y muestra su huella, igual que la PoC), bóveda, perfiles guardados y bindings TS generados. Todo eso es Fase 1.
 
 ## 5. Prueba de concepto
 
@@ -173,7 +188,7 @@ termx-fake-device --persona cisco|huawei|comware|juniper|mikrotik|linux --port 2
 
 ### Código clave
 
-**Actor de fingerprinting por sesión** (`apps/termx-poc/src/pipeline.rs`): el camino caliente nunca espera.
+**Actor de fingerprinting por sesión** (`crates/termx-session/src/fingerprint.rs`): el camino caliente nunca espera.
 
 ```rust
 pub fn observe(&self, chunk: &Bytes) {

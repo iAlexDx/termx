@@ -4,7 +4,10 @@ members = [
     "crates/termx-fingerprint",
     "crates/termx-ssh",
     "crates/termx-ai",
+    "crates/termx-session",
+    "crates/termx-testkit",
     "apps/termx-poc",
+    "apps/desktop/src-tauri",
 ]
 
 [workspace.package]
@@ -17,6 +20,8 @@ rust-version = "1.85"
 termx-fingerprint = { path = "crates/termx-fingerprint" }
 termx-ssh = { path = "crates/termx-ssh" }
 termx-ai = { path = "crates/termx-ai" }
+termx-session = { path = "crates/termx-session" }
+termx-testkit = { path = "crates/termx-testkit" }
 
 anyhow = "1"
 thiserror = "2"
