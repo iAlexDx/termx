@@ -86,6 +86,7 @@ async fn toggle_detects_models_suggests_sanitized_and_classifies_risk() {
             " local-user admin password irreversible-cipher $1a$SECRET$".into(),
             "<PE-HW-01>".into(),
         ],
+        ..DeviceContext::default()
     };
     let s = ai
         .suggest(

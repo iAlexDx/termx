@@ -19,7 +19,7 @@ mod safety;
 mod sanitize;
 
 pub use adapter::{AiAdapter, AiError, ProviderInfo, ProviderKind};
-pub use context::{CopilotTask, DeviceContext, Suggestion};
-pub use controller::{AiConfig, AiController, detect_local_providers};
+pub use context::{CopilotTask, DeviceContext, Language, Suggestion, insertable_line};
+pub use controller::{AiConfig, AiController, detect_local_providers, detect_providers_at};
 pub use safety::{Risk, assess_risk};
 pub use sanitize::{RedactingSanitizer, Sanitizer};

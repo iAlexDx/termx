@@ -1,6 +1,6 @@
 # TermX · Arquitectura, plan y prueba de concepto
 
-> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 104 tests en verde, incluidas sesiones SSH, Telnet y serie reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta; la Fase 2 añade bastiones encadenados, túneles L/R/D, SFTP, Telnet, puerto serie y snippets; la Fase 3 integra el fingerprinting en la interfaz (distintivo y color de pestaña), resalta la salida en tiempo real y añade Multi-Exec con advertencias.
+> **Veredicto:** el stack Rust + Tauri v2 + Tokio + russh es el adecuado para TermX. Cumple los tres objetivos (poca RAM, alta concurrencia, UI sin bloqueos) **si se respetan seis reglas de diseño** (abajo). La PoC de este repositorio ya demuestra el camino crítico: SSH con PTY → motor de fingerprinting en 4 capas → contexto para una IA local que se puede apagar. 112 tests en verde, incluidas sesiones SSH, Telnet y serie reales contra un simulador de equipos. La Fase 0 dejó la app de escritorio con pestañas xterm.js y CI en Windows, macOS y Linux; la Fase 1 suma `known_hosts`, bóveda cifrada, árbol de sesiones con herencia, Ctrl+K, split panes, logs, reconexión y control de flujo de punta a punta; la Fase 2 añade bastiones encadenados, túneles L/R/D, SFTP, Telnet, puerto serie y snippets; la Fase 3 integra el fingerprinting en la interfaz (distintivo y color de pestaña), resalta la salida en tiempo real y añade Multi-Exec con advertencias; la Fase 4 añade la IA local opcional (interruptor maestro, detección de Ollama / LM Studio / llama.cpp, copiloto que inserta y nunca ejecuta) sin coste medible cuando está apagada.
 
 ## 1. Validación del stack tecnológico
 
@@ -107,8 +107,8 @@ termx/
 │   │   │   ├── capabilities/     ✅ permisos por ventana (principio de mínimo privilegio)
 │   │   │   └── src/
 │   │   │       ├── main.rs · lib.rs      # builder, plugins, AppState
-│   │   │       ├── state.rs              ✅ sesiones, bóveda, perfiles, known_hosts · luego AiController, License
-│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key, tunnels, sftp, serial, snippets, highlight, multiexec · luego ai, settings
+│   │   │       ├── state.rs              ✅ sesiones, bóveda, perfiles, known_hosts, IA (solo con feature `ai`) · luego License
+│   │   │       ├── commands/             ✅ session, vault, profiles, known_hosts, host_key, tunnels, sftp, serial, snippets, highlight, multiexec, ai · luego settings
 │   │   │       └── ipc/                  # batcher + Channel<bytes>, tipos exportados a TS
 │   │   └── ui/                   ✅ Vite + React 19 + TypeScript + Tailwind 4
 │   │       └── src/
@@ -120,7 +120,7 @@ termx/
 │   │           │   ├── fingerprint/ · highlight/ ✅ distintivo y menú de fabricante en la pestaña, panel de resaltado
 │   │           │   ├── vault/ · hostkey/ ✅ bóveda, diálogo TOFU, known_hosts
 │   │           │   ├── sftp/ · snippets/ · tunnels/ · serial/ ✅ · settings/
-│   │           │   └── ai/               # ← chunk lazy; no se descarga si IA = OFF
+│   │           │   └── ai/               ✅ ajustes de IA y copiloto: chunks lazy, no se descargan si IA = OFF
 │   │           ├── i18n/                 ✅ es (referencia) · en · errores por código
 │   │           ├── ipc/                  # bindings tipados (generados)
 │   │           └── stores/               # zustand, un store por feature
@@ -140,8 +140,8 @@ termx/
 │   ├── termx-scripting/          # Lua embebido (mlua) + Python externo vía JSON-RPC
 │   ├── termx-vault/              ✅ Argon2id + AES-256-GCM, zeroize · luego exportación portable
 │   ├── termx-license/            # licencias firmadas Ed25519, verificación offline, tiers
-│   ├── termx-testkit/            ✅ simulador de 9 equipos: SSH (bastión, túneles, SFTP), Telnet y consola serie
-│   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo
+│   ├── termx-testkit/            ✅ simulador de 9 equipos: SSH (bastión, túneles, SFTP), Telnet y consola serie · LLM simulado (Ollama + API OpenAI)
+│   └── termx-ai/                 ✅ OPCIONAL: interruptor, adaptadores, sanitizador, riesgo, idioma, líneas insertables sin Enter
 │       └── src/providers/        ✅ ollama.rs · openai_compat.rs (LM Studio, llama.cpp)
 ├── samples/                      ✅ capturas de consola para `termx-poc replay` y tests · battery/: 99 capturas etiquetadas (criterio de la Fase 3)
 ├── docs/                         ✅ este documento · ADRs
@@ -236,6 +236,21 @@ Corregido de paso: el fabricante MikroTik se serializaba como `mikro_tik` y la U
 | Corregido de paso | ✅ Las pulsaciones podían llegar desordenadas al equipo (cada `invoke` es asíncrono; WebDriver lo provocó: `show ip interfaec`). Ahora hay una sola escritura en vuelo por sesión y lo tecleado mientras tanto se junta. ✅ Una pestaña oculta medía 0×0 y reajustaba el PTY a ~10 columnas: la salida de las pestañas en segundo plano llegaba partida. Ya no se ajusta mientras está oculta. ✅ El título de una conexión rápida incluye el puerto si no es el habitual |
 | Pruebas | ✅ 104 tests (`cargo test --workspace`) + E2E de la app real (`apps/desktop/e2e/phase3.mjs`): Cisco, Huawei y Juniper a la vez; colores de IPv4, estados, interfaces y errores leídos del buffer de xterm.js; sin colores dentro de `pager` (pantalla alternativa); acento rojo de la pestaña Huawei en `system-view`; Multi-Exec con los tres avisos y la confirmación; envío sin confirmación cuando solo hay fabricantes mezclados; teclado espejo; fabricante a mano; regla propia aplicada en caliente; avisos en inglés. `phase1.mjs` y `phase2.mjs` siguen pasando |
 | Pendiente | ⏳ Capturas de **equipos reales** en la batería (sobre todo AOS-CX, ArubaOS-Switch y Comware, los pares que comparten sintaxis); ⏳ snippets hacia los destinos de Multi-Exec; ⏳ importar/exportar reglas de resaltado (previsto en V2 como reglas compartibles) |
+
+### Estado de la Fase 4
+
+| Punto | Estado |
+|---|---|
+| Interruptor maestro | ✅ Ajustes → IA (botón «IA» de la barra de estado o Ctrl+K). **Apagada por defecto.** Apagada, `AiController` es un `RwLock` con `Disabled`: sin adaptador, sin cliente HTTP, sin tareas y sin sondeos. Se guarda en `ai.json`; si el usuario la dejó encendida, al arrancar se vuelve a encender en segundo plano (la UI muestra el punto parpadeando mientras tanto). Al apagar se pide a Ollama soltar el modelo (`keep_alive: 0`) y el panel se cierra |
+| Opcional también al compilar | ✅ Feature `ai` en `termx-desktop` (activo por defecto). Con `--no-default-features` el crate `termx-ai` no entra en el binario y Ajustes → IA dice «no disponible»; la CI compila y pasa clippy también así |
+| Detección | ✅ Botón «Detectar»: sondea en paralelo Ollama (`:11434`, `/api/tags`), LM Studio (`:1234`) y `llama-server` (`:8080`) (`/v1/models`), como mucho ~2 s, y lista los modelos. Solo cuando el usuario lo pulsa. Solo se aceptan direcciones de loopback (`localhost`, `127.0.0.1`, `::1`); cualquier otra se rechaza antes de abrir una conexión |
+| Copiloto | ✅ Panel lateral (`Ctrl+Shift+G` / `⌘G`): pregunta en lenguaje natural o «Explicar el último error». El contexto se construye **en ese momento** (fingerprint + últimas N líneas, por defecto 40) y se sanitiza (secretos de Cisco, Huawei, Junos, FortiOS, llaves y tokens). Responde en el idioma de la UI. Cada respuesta dice con qué contexto se pidió (fabricante, modo, host, líneas). Las preguntas son de su sesión: en otra pestaña no aparecen, así que nunca se inserta en un equipo lo pensado para otro |
+| Insertar, nunca ejecutar | ✅ `ai_insert` escribe **una línea** sin `\r`/`\n`, sin secuencias de escape ni caracteres de control (`termx_ai::insertable_line`); los saltos de línea que meta el modelo se convierten en comandos separados. El usuario pulsa Enter. Verificado en la app: tras insertar, la última línea del terminal es `<LAB-HW01>display interface brief` y el equipo no ha respondido |
+| Riesgo de comandos | ✅ Calculado en local con `termx-risk` (las mismas reglas que Multi-Exec), por comando y para el conjunto; el modelo no decide. Configuración = etiqueta ámbar y aviso; destructivo = etiqueta roja, aviso, y **doble clic** para insertarlo («¿Seguro? Insertar») |
+| Criterio «IA apagada = 0 MB y 0 % CPU» | ✅ Medido con `e2e/ai-perf.mjs` en release, Linux/Xvfb, 10 pestañas, 3 rondas alternas. Mediana con IA compilada y apagada frente al binario sin IA: memoria en reposo **530,0 frente a 535,8 MiB**, CPU en reposo **7,93 % frente a 7,90 %**, CPU de un volcado de 50 MiB **7,77 frente a 7,95 s**, hilos del proceso **27 y 27**. Las diferencias están dentro del ruido entre rondas (±5 MiB, ±1 punto). En todas las rondas: **0 peticiones** al motor simulado y **0 módulos de IA** descargados por la UI (`AiSettingsPanel` y `CopilotPanel` son chunks diferidos de 5–6 KB). El binario en disco pesa 0,9 MB más con IA (16,6 frente a 15,6 MB). El ~8 % de CPU en reposo es el renderizado por software de WebKit en Xvfb y aparece igual en los dos. Test de Rust: apagada no hay tareas vivas en el runtime; tras encender, usar y apagar se vuelve al mismo número |
+| Simulador de LLM | ✅ `termx-testkit::llm` y el binario `termx-fake-llm`: habla la API de Ollama y la compatible con OpenAI en el mismo puerto, responde con reglas por fabricante e idioma, y `GET /__stats` cuenta las peticiones (así las pruebas comprueban que apagada no hay tráfico) |
+| Pruebas | ✅ 112 tests (`cargo test --workspace`): parseo y saneado de respuestas, prompts en los dos idiomas, Ollama, LM Studio y llama.cpp contra el simulador, detección, cero tareas al apagar, ajustes que sobreviven a un reinicio. E2E `phase4.mjs` contra la app real: 0 tráfico apagada → detectar → encender → explicar un error de Huawei → insertar sin ejecutar → aviso destructivo con doble confirmación → Cisco con sintaxis de Cisco → inglés → apagar y comprobar que no hay más tráfico |
+| Pendiente | ⏳ **Probar con modelos reales** (Ollama, LM Studio y `llama-server`): calidad de las respuestas por fabricante, tiempos con CPU y GPU, y qué modelos recomendar. ⏳ LM Studio y llama.cpp no tienen una API estándar para descargar el modelo al apagar: TermX suelta sus conexiones pero el modelo sigue cargado en esos motores. ⏳ Respuesta en streaming y cancelación real (ahora «Cancelar» descarta la respuesta, pero el motor termina de generarla). ⏳ Medir el criterio en Windows y macOS |
 
 ## 5. Prueba de concepto
 

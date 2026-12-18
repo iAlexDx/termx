@@ -10,6 +10,7 @@
 //! Acepta cualquier usuario y contraseña. Solo escucha en loopback y solo abre
 //! conexiones hacia loopback.
 
+pub mod llm;
 mod sftp;
 
 use std::collections::HashMap;

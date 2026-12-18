@@ -65,3 +65,35 @@ dentro de `pager` (pantalla alternativa) no se pinta nada y que la pestaña Huaw
 rojo en `system-view`; usa Multi-Exec con sintaxis de Huawei hacia los tres (avisos y
 confirmación), un `show` sin confirmación y el teclado espejo; fija a mano el fabricante de
 una pestaña, crea una regla de resaltado propia que se aplica en caliente y termina en inglés.
+
+`phase4.mjs` recorre la Fase 4 (IA local) con un Huawei, un Cisco y el **LLM simulado**
+(`termx-fake-llm`, que habla la API de Ollama y la compatible con OpenAI de LM Studio y
+llama.cpp, y responde con reglas fijas según el fabricante y el idioma del prompt):
+
+```bash
+target/debug/termx-fake-device --persona huawei --port 2250 &
+target/debug/termx-fake-device --persona cisco --port 2251 &
+target/debug/termx-fake-llm --port 11434 --delay-ms 700 &
+node apps/desktop/e2e/phase4.mjs
+```
+
+Con la IA apagada (estado inicial) comprueba que el motor no recibe ninguna petición y que la
+UI no ha descargado el código de IA. Después: Ajustes → IA → Detectar (encuentra «Ollama») →
+Encender; copiloto → «Explicar el último error» tras un `show` en Huawei → insertar la
+corrección y verificar que queda escrita **sin ejecutarse**; «apaga la GigabitEthernet0/0/2»
+→ aviso de destructivo y `shutdown` que no se inserta al primer clic; segunda pestaña Cisco con
+sintaxis de Cisco; explicación en inglés; apagar → el motor recibe la orden de soltar el modelo
+y no vuelve a recibir nada.
+
+`ai-perf.mjs` mide el criterio «IA apagada = 0 MB y 0 % de CPU». Se ejecuta con dos binarios
+release, uno con IA (apagada) y otro compilado sin ella, y se comparan memoria, hilos y CPU:
+
+```bash
+cargo build --release -p termx-desktop --features tauri/custom-protocol && cp target/release/termx-desktop /tmp/termx-ai
+cargo build --release -p termx-desktop --no-default-features --features tauri/custom-protocol && cp target/release/termx-desktop /tmp/termx-noai
+target/release/termx-fake-device --persona cisco --port 2260 &
+target/release/termx-fake-llm --port 11434 &
+# tauri-driver con TERMX_DATA_DIR vacío antes de cada ejecución
+APP=/tmp/termx-ai LABEL=con-ia-apagada node apps/desktop/e2e/ai-perf.mjs
+APP=/tmp/termx-noai LABEL=sin-ia node apps/desktop/e2e/ai-perf.mjs
+```

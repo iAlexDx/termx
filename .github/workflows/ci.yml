@@ -67,3 +67,5 @@ jobs:
         run: cargo test --workspace --locked
       - name: Binario sin IA (--no-default-features)
         run: cargo build -p termx-poc --no-default-features --locked
+      - name: App de escritorio sin IA (--no-default-features)
+        run: cargo clippy -p termx-desktop --no-default-features --all-targets --locked

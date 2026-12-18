@@ -280,7 +280,8 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   }, [active, focused]);
 
   return (
-    <div className={`relative min-h-0 min-w-0 flex-1 ${focused ? (mirror ? "ring-2 ring-amber-500/70" : "ring-1 ring-sky-700/60") : ""}`}
+    <div data-pane-focused={active && focused ? "" : undefined}
+      className={`relative min-h-0 min-w-0 flex-1 ${focused ? (mirror ? "ring-2 ring-amber-500/70" : "ring-1 ring-sky-700/60") : ""}`}
       onMouseDown={onFocus}>
       <div ref={host} className="h-full w-full p-1" />
       {closed && (

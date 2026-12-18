@@ -43,6 +43,10 @@ impl Paths {
     pub fn highlight(&self) -> PathBuf {
         self.dir.join("highlight.json")
     }
+    #[cfg(feature = "ai")]
+    pub fn ai(&self) -> PathBuf {
+        self.dir.join("ai.json")
+    }
 }
 
 /// Túnel abierto en una sesión.
@@ -125,6 +129,9 @@ pub struct AppState {
     pub highlight: Mutex<HighlightConfig>,
     pub highlight_save: tokio::sync::Mutex<()>,
     pub highlight_rules: watch::Sender<Arc<RuleSet>>,
+    /// IA local opcional. Apagada = un `RwLock` con `Disabled` y nada más.
+    #[cfg(feature = "ai")]
+    pub ai: crate::commands::ai::AiState,
     /// Transferencias SFTP en curso: id → bandera de cancelación.
     pub transfers: Mutex<HashMap<u32, Arc<AtomicBool>>>,
     next_transfer: AtomicU32,
@@ -156,6 +163,8 @@ impl AppState {
         });
         let (highlight_rules, _) = watch::channel(Arc::new(highlight.rule_set()));
         Self {
+            #[cfg(feature = "ai")]
+            ai: crate::commands::ai::AiState::load(&paths.ai()),
             highlight: Mutex::new(highlight),
             highlight_save: tokio::sync::Mutex::new(()),
             highlight_rules,

@@ -115,6 +115,12 @@ impl AiController {
                 *line = clean;
             }
         }
+        let task = match task {
+            CopilotTask::Translate { request } => CopilotTask::Translate {
+                request: self.sanitizer.sanitize(&request).into_owned(),
+            },
+            other => other,
+        };
         adapter.suggest(&ctx, &task).await
     }
 }
@@ -130,20 +136,29 @@ fn build_adapter(cfg: &AiConfig, model: String) -> Result<Arc<dyn AiAdapter>, Ai
 
 /// Sondea en paralelo los puertos por defecto de Ollama, LM Studio y llama.cpp.
 /// Pensado para el asistente de primera configuración; tarda como máximo ~2 s.
+/// Solo se llama cuando el usuario lo pide (Ajustes → IA → Detectar).
 pub async fn detect_local_providers() -> Vec<ProviderInfo> {
     use crate::providers::{LLAMA_CPP_DEFAULT_URL, LM_STUDIO_DEFAULT_URL, OLLAMA_DEFAULT_URL};
-    let candidates = [
+    detect_providers_at(&[
         (ProviderKind::Ollama, OLLAMA_DEFAULT_URL),
         (ProviderKind::LmStudio, LM_STUDIO_DEFAULT_URL),
         (ProviderKind::LlamaCpp, LLAMA_CPP_DEFAULT_URL),
-    ];
-    let probes = candidates.into_iter().map(|(provider, url)| async move {
-        let cfg = AiConfig {
-            provider,
-            base_url: url.to_string(),
-            ..AiConfig::default()
-        };
-        build_adapter(&cfg, String::new()).ok()?.probe().await.ok()
+    ])
+    .await
+}
+
+/// Como [`detect_local_providers`], con direcciones propias (solo loopback; el resto se ignora).
+pub async fn detect_providers_at(candidates: &[(ProviderKind, &str)]) -> Vec<ProviderInfo> {
+    let probes = candidates.iter().map(|&(provider, url)| {
+        let url = url.to_string();
+        async move {
+            let cfg = AiConfig {
+                provider,
+                base_url: url,
+                ..AiConfig::default()
+            };
+            build_adapter(&cfg, String::new()).ok()?.probe().await.ok()
+        }
     });
     let mut found = Vec::new();
     for p in probes.map(tokio::spawn).collect::<Vec<_>>() {

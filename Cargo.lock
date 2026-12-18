@@ -4699,6 +4699,7 @@ dependencies = [
  "serde",
  "serde_json",
  "termx-risk",
+ "termx-testkit",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4723,6 +4724,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "termx-ai",
  "termx-fingerprint",
  "termx-highlight",
  "termx-profiles",
@@ -4882,6 +4884,7 @@ dependencies = [
  "rand",
  "russh",
  "russh-sftp",
+ "serde_json",
  "tokio",
 ]
 

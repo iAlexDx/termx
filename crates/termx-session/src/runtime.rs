@@ -586,6 +586,11 @@ impl SessionHandle {
         self.fingerprint.set_manual_hint(hint).await;
     }
 
+    /// Fingerprint y últimas `lines` líneas de texto plano, al día. Solo lo pide el copiloto.
+    pub async fn snapshot(&self, lines: usize) -> Option<crate::fingerprint::SessionSnapshot> {
+        self.fingerprint.snapshot(lines).await
+    }
+
     /// Cierra el canal, desconecta y espera a que el sink reciba `Closed`.
     /// Llamarlo dos veces, o tras un cierre del servidor, no hace nada.
     pub async fn close(&self) {

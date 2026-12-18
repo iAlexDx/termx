@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { profileResolve, profilesList, type ProfileNode } from "../ipc/profiles";
 import { asCmdError } from "../ipc/error";
 import type { Target } from "../ipc/session";
@@ -24,6 +25,11 @@ import { multiExecSend } from "../ipc/multiexec";
 import { MODE_ACCENT, VendorBadge, VendorMenu, fingerprintText, modeOf } from "../features/fingerprint/VendorBadge";
 import { HighlightPanel } from "../features/highlight/HighlightPanel";
 import { MultiExecBar, type MultiExecSession } from "../features/multiexec/MultiExecBar";
+import type { AiStatus } from "../ipc/ai";
+
+// IA local opcional: chunks diferidos. Con la IA apagada no se descargan ni se ejecutan.
+const AiSettingsPanel = lazy(() => import("../features/ai/AiSettingsPanel"));
+const CopilotPanel = lazy(() => import("../features/ai/CopilotPanel"));
 
 
 /** Barra de estado: banner, huella de la llave del host, bastiones, túneles y log. */
@@ -81,6 +87,11 @@ export function App() {
   const [multiTargets, setMultiTargets] = useState<number[]>([]);
   const [mirror, setMirror] = useState(false);
   const [vendorMenu, setVendorMenu] = useState<{ x: number; y: number; tabKey: number; paneKey: number } | null>(null);
+  const [ai, setAi] = useState<AiStatus | null>(null);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  /** Se incrementa para pedir al copiloto "explicar el último error" (0 = nada pendiente). */
+  const [explainReq, setExplainReq] = useState(0);
 
   // Un aviso ya mostrado quedaría en el idioma anterior.
   useEffect(() => setNotice(null), [lang]);
@@ -88,6 +99,25 @@ export function App() {
   const refreshNodes = useCallback(() => { profilesList().then(setNodes).catch(() => {}); }, []);
   const refreshVault = useCallback(() => { vaultStatus().then((s) => setUnlocked(s.unlocked)).catch(() => {}); }, []);
   useEffect(() => { refreshNodes(); refreshVault(); snippetsList().then(setSnippets).catch(() => {}); }, [refreshNodes, refreshVault]);
+
+  // Estado de la IA: una sola consulta barata. Solo si el usuario la dejó encendida se
+  // vuelve a mirar mientras arranca (Rust la enciende en segundo plano).
+  useEffect(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => invoke<AiStatus>("ai_status").then((s) => {
+      setAi(s);
+      if (s.starting && ++tries < 20) timer = setTimeout(check, 500);
+    }).catch(() => {});
+    void check();
+    return () => clearTimeout(timer);
+  }, []);
+  const onAiStatus = (s: AiStatus) => { setAi(s); if (!s.enabled) { setCopilotOpen(false); setExplainReq(0); } };
+  const toggleCopilot = () => {
+    if (ai?.enabled) setCopilotOpen((o) => !o);
+    else setAiSettingsOpen(true);
+  };
+  const explainError = () => { setCopilotOpen(true); setExplainReq((n) => n + 1); };
 
   const updatePane = useCallback((tabKey: number, paneKey: number, patch: Partial<Pane>) =>
     setTabs((ts) => ts.map((t) => t.key !== tabKey ? t
@@ -186,6 +216,7 @@ export function App() {
       case "splitRight": split("row"); break;
       case "splitDown": split("col"); break;
       case "multiExec": setMultiOpen((o) => !o); break;
+      case "copilot": toggleCopilot(); break;
       case "reconnect":
         if (activeTab && focusedPane) updatePane(activeTab.key, focusedPane.key, { epoch: focusedPane.epoch + 1, closed: undefined });
         break;
@@ -225,6 +256,11 @@ export function App() {
     { id: "snippets", label: tr("actions.snippets"), run: () => setEditingSnippet(null) },
     { id: "highlight", label: tr("actions.highlight"), run: () => setHighlightOpen(true) },
     { id: "multiExec", label: tr("actions.multiExec"), hint: shortcutHint("multiExec"), run: () => setMultiOpen((o) => !o) },
+    { id: "aiSettings", label: tr("actions.aiSettings"), run: () => setAiSettingsOpen(true) },
+    ...(ai?.enabled ? [
+      { id: "copilot", label: tr("actions.copilot"), hint: shortcutHint("copilot"), run: () => setCopilotOpen(true) },
+      ...(live ? [{ id: "explainError", label: tr("actions.explainError"), run: explainError }] : []),
+    ] : []),
     ...(live && activeTab && focusedPane ? [null, ...VENDOR_IDS].map((v) => ({
       id: `vendor-${v ?? "auto"}`,
       label: tr("actions.vendorOf", { name: v ? VENDOR_NAMES[v] : tr("tab.auto") }),
@@ -322,6 +358,14 @@ export function App() {
             ))}
           </main>
           {sftpOpen && <SftpPanel sessionId={sshId} notSsh={liveNotSsh} onClose={() => setSftpOpen(false)} />}
+          {copilotOpen && ai?.enabled && (
+            <Suspense fallback={null}>
+              <CopilotPanel model={ai.model} explainRequest={explainReq}
+                session={live && focusedPane ? { id: live.id, name: focusedPane.name, fingerprint: focusedPane.fingerprint } : null}
+                onOpenSettings={() => setAiSettingsOpen(true)}
+                onClose={() => { setCopilotOpen(false); setExplainReq(0); }} />
+            </Suspense>
+          )}
           </div>
 
           {multiOpen && (
@@ -337,6 +381,14 @@ export function App() {
               {notice && <button onClick={() => setNotice(null)} className="hover:text-neutral-200">×</button>}
               <button onClick={() => setMultiOpen((o) => !o)} title={`${tr("actions.multiExec")} (${shortcutHint("multiExec")})`}
                 aria-pressed={multiOpen} className={multiOpen ? "text-sky-400" : "hover:text-neutral-200"}>{tr("multiexec.title")}</button>
+              {ai?.available && (
+                <button onClick={toggleCopilot} data-testid="ai-toggle" aria-pressed={copilotOpen}
+                  title={ai.enabled ? `${tr("actions.copilot")} (${shortcutHint("copilot")})` : tr("actions.aiSettings")}
+                  className={`flex items-center gap-1 ${copilotOpen ? "text-sky-400" : "hover:text-neutral-200"}`}>
+                  <span className={ai.enabled ? "text-emerald-400" : ai.starting ? "animate-pulse text-sky-400" : "text-neutral-600"}>●</span>
+                  {tr("ai.short")}
+                </button>
+              )}
               <button onClick={() => setHighlightOpen(true)} title={tr("actions.highlight")}
                 className="hover:text-neutral-200">{tr("highlight.short")}</button>
               <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
@@ -368,6 +420,11 @@ export function App() {
           onSaved={(all) => { setSnippets(all); setEditingSnippet(undefined); }} />
       )}
       {highlightOpen && <HighlightPanel onClose={() => setHighlightOpen(false)} />}
+      {aiSettingsOpen && ai && (
+        <Suspense fallback={null}>
+          <AiSettingsPanel status={ai} onStatus={onAiStatus} onClose={() => setAiSettingsOpen(false)} />
+        </Suspense>
+      )}
       {vendorMenu && (() => {
         const pane = tabs.find((t) => t.key === vendorMenu.tabKey)?.panes.find((p) => p.key === vendorMenu.paneKey);
         return pane ? (
