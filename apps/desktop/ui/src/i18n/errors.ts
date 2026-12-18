@@ -44,12 +44,22 @@ const KNOWN: Record<string, MessageKey> = {
   aiBadResponse: "errors.aiBadResponse",
   aiNoModels: "errors.aiNoModels",
   aiNotBuilt: "errors.aiNotBuilt",
+  needsLicense: "errors.needsLicense",
+  licenseSignature: "errors.licenseSignature",
+  licenseMalformed: "errors.licenseMalformed",
+  licenseUnsupported: "errors.licenseUnsupported",
+  scriptName: "errors.scriptName",
+  scriptTooBig: "errors.scriptTooBig",
+  updaterNotConfigured: "errors.updaterNotConfigured",
+  updater: "errors.updater",
+  notAnExport: "errors.notAnExport",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */
 const WITH_DETAIL = new Set([
   "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
   "telnet", "serial", "jumpNotSsh", "jumpCycle", "patternInvalid", "aiBadUrl", "aiUnavailable", "aiBadResponse",
+  "updater",
 ]);
 
 export function errorText(t: Translate, e: CmdError): string {

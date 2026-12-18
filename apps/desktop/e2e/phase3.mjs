@@ -1,5 +1,6 @@
 // E2E de la Fase 3 contra la app real (tauri-driver + WebKitWebDriver). Ver e2e/README.md.
 import { writeFileSync } from "node:fs";
+import { installDevLicense } from "./license.mjs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { mkdirSync } from "node:fs";
@@ -107,6 +108,9 @@ async function quick(port, user = "admin") {
   await waitFind(() => xp(`//h2[contains(., "Host desconocido")]`), 15000);
   await click(await button("Confiar y guardar"));
 }
+
+// Multi-Exec y el copiloto son Pro desde la Fase 5.
+installDevLicense(ROOT, DATA);
 
 const caps = { capabilities: { alwaysMatch: { "tauri:options": { application: APP } } } };
 const sess = await wd("POST", "/session", caps);

@@ -206,7 +206,8 @@ mod enabled {
         use tauri::Manager;
         let state = app.state::<AppState>();
         let settings = state.ai.settings();
-        if !settings.enabled {
+        // Sin licencia que incluya el copiloto, no se enciende al arrancar (queda apagada).
+        if !settings.enabled || state.require(termx_license::Feature::AiCopilot).is_err() {
             return;
         }
         let app = app.clone();
@@ -236,6 +237,7 @@ mod enabled {
         state: State<'_, AppState>,
         settings: AiSettings,
     ) -> Result<AiStatus, CmdError> {
+        state.require(termx_license::Feature::AiCopilot)?;
         state.ai.enable(&state.paths.ai(), settings).await?;
         Ok(state.ai.status())
     }
@@ -290,6 +292,7 @@ mod enabled {
         task: CopilotTask,
         lang: Language,
     ) -> Result<CopilotAnswer, CmdError> {
+        state.require(termx_license::Feature::AiCopilot)?;
         let ai = &state.ai.controller;
         if !ai.is_enabled() {
             return Err(AiError::Disabled.into());

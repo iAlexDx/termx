@@ -36,9 +36,9 @@ use zeroize::Zeroizing;
 
 const FORMAT: &str = "termx-vault";
 const VERSION: u32 = 1;
-const CIPHER: &str = "aes-256-gcm";
-const SALT_LEN: usize = 16;
-const NONCE_LEN: usize = 12;
+pub(crate) const CIPHER: &str = "aes-256-gcm";
+pub(crate) const SALT_LEN: usize = 16;
+pub(crate) const NONCE_LEN: usize = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
@@ -60,6 +60,8 @@ pub enum VaultError {
     Io(#[from] std::io::Error),
     #[error("archivo de bóveda ilegible: {0}")]
     Corrupt(String),
+    #[error("no es una exportación de TermX")]
+    NotAnExport,
 }
 
 pub type Result<T> = std::result::Result<T, VaultError>;
@@ -215,8 +217,8 @@ struct VaultFile {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Contents {
-    credentials: Vec<Credential>,
+pub(crate) struct Contents {
+    pub(crate) credentials: Vec<Credential>,
 }
 
 /// Bóveda desbloqueada. Soltarla la bloquea (la clave se borra de memoria).
@@ -225,7 +227,7 @@ pub struct Vault {
     params: KdfParams,
     salt: [u8; SALT_LEN],
     key: Zeroizing<[u8; 32]>,
-    credentials: BTreeMap<String, Credential>,
+    pub(crate) credentials: BTreeMap<String, Credential>,
 }
 
 impl std::fmt::Debug for Vault {
@@ -449,7 +451,7 @@ impl Vault {
     }
 }
 
-fn derive_key(master: &str, salt: &[u8], p: KdfParams) -> Result<Zeroizing<[u8; 32]>> {
+pub(crate) fn derive_key(master: &str, salt: &[u8], p: KdfParams) -> Result<Zeroizing<[u8; 32]>> {
     let params = Params::new(p.memory_kib, p.iterations, p.parallelism, Some(32))
         .map_err(|e| VaultError::Kdf(e.to_string()))?;
     let mut key = Zeroizing::new([0u8; 32]);
@@ -459,7 +461,7 @@ fn derive_key(master: &str, salt: &[u8], p: KdfParams) -> Result<Zeroizing<[u8; 
     Ok(key)
 }
 
-fn cipher(key: &[u8; 32]) -> Aes256Gcm {
+pub(crate) fn cipher(key: &[u8; 32]) -> Aes256Gcm {
     Aes256Gcm::new(&(*key).into())
 }
 
@@ -474,13 +476,13 @@ fn header_aad(p: KdfParams, salt: &[u8]) -> String {
     )
 }
 
-fn random_bytes<const N: usize>() -> [u8; N] {
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("el sistema no ofrece aleatoriedad");
     b
 }
 
-fn decode_fixed<const N: usize>(s: &str) -> Result<[u8; N]> {
+pub(crate) fn decode_fixed<const N: usize>(s: &str) -> Result<[u8; N]> {
     B64.decode(s)
         .ok()
         .and_then(|v| v.try_into().ok())
@@ -491,14 +493,14 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
 
-fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -517,6 +519,11 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     }
     std::fs::rename(&tmp, path)
 }
+
+mod portable;
+pub use portable::{
+    DecryptedExport, ExportHeader, ImportReport, PortableSnapshot, decrypt_export, export_header,
+};
 
 #[cfg(test)]
 mod tests;

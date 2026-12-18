@@ -1,0 +1,20 @@
+[package]
+name = "termx-license"
+description = "Licencias de TermX: niveles Free/Pro/Enterprise firmados con Ed25519 y verificados sin conexión"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Emisión de licencias (firma). Solo la herramienta `termx-license` y las pruebas lo activan:
+# la app de escritorio solo verifica y no lleva código para firmar.
+issuer = []
+
+[dependencies]
+base64 = "0.22"
+ed25519-dalek = "3"
+getrandom = "0.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

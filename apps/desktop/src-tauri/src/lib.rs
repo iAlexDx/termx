@@ -16,6 +16,9 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .manage(commands::updates::Pending::default())
         .setup(|app| {
             let dir = match std::env::var_os("TERMX_DATA_DIR") {
                 Some(dir) => std::path::PathBuf::from(dir),
@@ -85,6 +88,25 @@ pub fn run() {
             commands::ai::ai_disable,
             commands::ai::ai_suggest,
             commands::ai::ai_insert,
+            commands::license::license_status,
+            commands::license::license_activate,
+            commands::license::license_activate_file,
+            commands::license::license_remove,
+            commands::scripts::scripts_list,
+            commands::scripts::script_read,
+            commands::scripts::script_save,
+            commands::scripts::script_delete,
+            commands::scripts::scripts_python,
+            commands::scripts::script_run,
+            commands::scripts::script_cancel,
+            commands::vault::vault_export,
+            commands::vault::vault_import_inspect,
+            commands::vault::vault_import,
+            commands::updates::update_status,
+            commands::updates::update_set_auto,
+            commands::updates::update_check,
+            commands::updates::update_install,
+            commands::updates::app_relaunch,
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar TermX");

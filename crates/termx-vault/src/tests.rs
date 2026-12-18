@@ -165,3 +165,59 @@ fn default_params_meet_owasp_minimum() {
     let p = KdfParams::default();
     assert!(p.memory_kib >= 19 * 1024 && p.iterations >= 2);
 }
+
+#[test]
+fn exportacion_portable_fusiona_sin_borrar() {
+    let fast = KdfParams::fast_insecure();
+    let mut a = Vault::create(temp_path(), "maestra-a", fast).unwrap();
+    let core = a.insert(pw("core", "s3creto")).unwrap();
+    let edge = a.insert(pw("edge", "otra")).unwrap();
+    let file = a.export_portable("frase de exportación", fast).unwrap();
+
+    // En claro solo van la fecha y el número; nunca etiquetas ni secretos.
+    let text = String::from_utf8(file.clone()).unwrap();
+    assert!(!text.contains("s3creto") && !text.contains("core"));
+    let header = export_header(&file).unwrap();
+    assert_eq!(header.count, 2);
+
+    // Otro equipo, otra maestra, con una credencial propia.
+    let mut b = Vault::create(temp_path(), "maestra-b", fast).unwrap();
+    let mine = b.insert(pw("mía", "local")).unwrap();
+    assert!(matches!(
+        b.import_portable(&file, "mal"),
+        Err(VaultError::WrongPassword)
+    ));
+    let r = b.import_portable(&file, "frase de exportación").unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged), (2, 0, 0));
+    assert_eq!(b.list().len(), 3);
+    assert!(b.get(&mine).is_some());
+    let Secret::Password { password } = &b.get(&core).unwrap().secret else {
+        panic!("tipo")
+    };
+    assert_eq!(password.as_str(), "s3creto");
+    // Sobrevive al reabrir con la maestra de B.
+    let path_b = b.path().to_path_buf();
+    drop(b);
+    let mut b = Vault::open(&path_b, "maestra-b").unwrap();
+
+    // Importar otra vez: nada cambia.
+    let r = b.import_portable(&file, "frase de exportación").unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged), (0, 0, 2));
+
+    // A cambia `edge` después: al reimportar gana la más reciente.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    a.update(&edge, pw("edge", "rotada")).unwrap();
+    let file2 = a.export_portable("frase de exportación", fast).unwrap();
+    let r = b.import_portable(&file2, "frase de exportación").unwrap();
+    assert_eq!((r.added, r.updated, r.unchanged), (0, 1, 1));
+
+    // Alterar la cabecera (p. ej. el número) invalida el archivo.
+    let tampered = text.replace("\"count\": 2", "\"count\": 3");
+    assert!(matches!(
+        b.import_portable(tampered.as_bytes(), "frase de exportación"),
+        Err(VaultError::WrongPassword)
+    ));
+    // Un archivo de bóveda normal no es una exportación.
+    let raw = std::fs::read(&path_b).unwrap();
+    assert!(matches!(export_header(&raw), Err(VaultError::NotAnExport)));
+}

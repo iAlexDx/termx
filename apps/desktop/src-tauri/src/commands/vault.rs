@@ -231,3 +231,60 @@ pub async fn vault_change_master(
     *state.vault.lock().map_err(|_| CmdError::internal("lock"))? = Some(vault);
     Ok(())
 }
+
+/// Exporta todas las credenciales a un archivo portable cifrado con `passphrase`
+/// (puede ser distinta de la maestra). La bóveda debe estar abierta.
+#[tauri::command]
+pub async fn vault_export(
+    state: State<'_, AppState>,
+    path: String,
+    passphrase: String,
+) -> Result<usize, CmdError> {
+    if passphrase.chars().count() < 8 {
+        return Err(CmdError::new(
+            "shortMaster",
+            "la contraseña de la exportación debe tener al menos 8 caracteres",
+        ));
+    }
+    // Se clona la bóveda abierta para no retener el lock mientras corre Argon2id.
+    let (snapshot, count) = {
+        let guard = state.vault.lock().map_err(|_| CmdError::internal("lock"))?;
+        let vault = guard.as_ref().ok_or_else(CmdError::vault_locked)?;
+        let count = vault.list().len();
+        let snapshot = vault.portable_snapshot();
+        (snapshot, count)
+    };
+    blocking(move || -> Result<(), CmdError> {
+        let bytes = snapshot.export(&passphrase, KdfParams::default())?;
+        std::fs::write(&path, bytes)?;
+        Ok(())
+    })
+    .await??;
+    Ok(count)
+}
+
+/// Fecha y número de credenciales de un archivo exportado (sin descifrarlo).
+#[tauri::command]
+pub fn vault_import_inspect(path: String) -> Result<termx_vault::ExportHeader, CmdError> {
+    let data = read_export(&path)?;
+    Ok(termx_vault::export_header(&data)?)
+}
+
+/// Descifra un archivo exportado y fusiona sus credenciales en la bóveda abierta.
+#[tauri::command]
+pub async fn vault_import(
+    state: State<'_, AppState>,
+    path: String,
+    passphrase: String,
+) -> Result<termx_vault::ImportReport, CmdError> {
+    let data = read_export(&path)?;
+    let decrypted = blocking(move || termx_vault::decrypt_export(&data, &passphrase)).await??;
+    with_vault(&state, |v| Ok(v.merge_export(decrypted)?))
+}
+
+fn read_export(path: &str) -> Result<Vec<u8>, CmdError> {
+    if std::fs::metadata(path)?.len() > 64 * 1024 * 1024 {
+        return Err(termx_vault::VaultError::NotAnExport.into());
+    }
+    Ok(std::fs::read(path)?)
+}

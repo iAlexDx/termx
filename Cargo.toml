@@ -14,6 +14,9 @@ members = [
     "crates/termx-profiles",
     "crates/termx-highlight",
     "crates/termx-risk",
+    "crates/termx-license",
+    "crates/termx-scripting",
+    "apps/termx-license-tool",
     "apps/termx-poc",
     "apps/desktop/src-tauri",
 ]
@@ -38,6 +41,8 @@ termx-vault = { path = "crates/termx-vault" }
 termx-profiles = { path = "crates/termx-profiles" }
 termx-highlight = { path = "crates/termx-highlight" }
 termx-risk = { path = "crates/termx-risk" }
+termx-license = { path = "crates/termx-license" }
+termx-scripting = { path = "crates/termx-scripting" }
 
 anyhow = "1"
 thiserror = "2"

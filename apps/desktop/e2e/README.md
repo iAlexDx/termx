@@ -105,3 +105,33 @@ comprueba el fondo de cada tema, el menú de temas y que el elegido se recuerda 
 target/debug/termx-fake-device --persona cisco --port 2240 &
 node apps/desktop/e2e/themes.mjs
 ```
+
+`phase5.mjs` recorre la Fase 5 (licencias, actualizador, scripts y exportación de la bóveda) con
+un Cisco simulado y un servidor de actualizaciones local que el propio script levanta en
+`127.0.0.1:8765`. El binario debe compilarse permitiendo HTTP para el actualizador (solo para esta
+prueba) y `tauri-driver` debe arrancar con la llave pública de prueba:
+
+```bash
+TAURI_CONFIG='{"plugins":{"updater":{"pubkey":"","endpoints":[],"dangerousInsecureTransportProtocol":true}}}' \
+  cargo build -p termx-desktop -p termx-poc -p termx-license-tool
+mkdir -p /tmp/termx-e2e-updater && cd apps/desktop
+pnpm tauri signer generate --ci -p "" -w /tmp/termx-e2e-updater/key
+head -c 200000 /dev/urandom > /tmp/termx-e2e-updater/TermX_0.2.0_amd64.AppImage
+pnpm tauri signer sign -k "$(cat /tmp/termx-e2e-updater/key)" -p "" /tmp/termx-e2e-updater/TermX_0.2.0_amd64.AppImage
+cd ../..
+target/debug/termx-fake-device --persona cisco --port 2260 &
+DISPLAY=:99 TERMX_DATA_DIR=/tmp/termx-e2e-data TERMX_UPDATER_PUBKEY="$(cat /tmp/termx-e2e-updater/key.pub)" \
+  TERMX_UPDATER_ENDPOINT=http://127.0.0.1:8765/latest.json tauri-driver --port 4444 &
+node apps/desktop/e2e/phase5.mjs
+```
+
+Empieza en Free (borra el directorio de datos): Multi-Exec y scripts muestran el aviso Pro;
+una licencia alterada (pro → enterprise) se rechaza y la buena activa Pro sin reiniciar; la
+actualización 0.2.0 aparece y se avisa de que la licencia no la cubre; ejecuta los scripts de
+ejemplo (Lua y Python) contra el Cisco con paginación y detiene uno que espera; exporta la bóveda
+(el archivo no lleva nada en claro) y la reimporta sin duplicar; y cambia a inglés. Sin el `.sig`
+de prueba, el tramo del actualizador se salta.
+
+Desde la Fase 5, Multi-Exec y el copiloto son Pro: `phase3.mjs` y `phase4.mjs` escriben antes una
+licencia Pro de desarrollo en el directorio de datos (`e2e/license.mjs`, necesita
+`target/debug/termx-license`).

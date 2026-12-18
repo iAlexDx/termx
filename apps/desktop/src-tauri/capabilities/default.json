@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Ventana principal: permisos básicos del núcleo y diálogos de abrir/guardar (panel SFTP). Los comandos de sesión son propios de la app.",
-  "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "description": "Ventana principal: permisos básicos del núcleo y diálogos de abrir/guardar (SFTP, licencia, exportar la bóveda). Los comandos de sesión, licencia, scripts y actualizaciones son propios de la app.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
 }

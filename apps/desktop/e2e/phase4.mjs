@@ -1,5 +1,6 @@
 // E2E de la Fase 4 (IA local opcional) contra la app real (tauri-driver + WebKitWebDriver). Ver e2e/README.md.
 import { writeFileSync } from "node:fs";
+import { installDevLicense } from "./license.mjs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { mkdirSync } from "node:fs";
@@ -135,6 +136,9 @@ async function waitEntry(needle, ms = 15000) {
 /** Botón Insertar del comando `text` en la respuesta más reciente. */
 const insertButton = (text) => waitFind(() =>
   xp(`(//div[@data-testid="copilot-entry"])[1]//li[code[normalize-space(.)="${text}"]]//button[@data-testid="copilot-insert"]`));
+
+// Multi-Exec y el copiloto son Pro desde la Fase 5.
+installDevLicense(ROOT, DATA);
 
 const caps = { capabilities: { alwaysMatch: { "tauri:options": { application: APP } } } };
 const sess = await wd("POST", "/session", caps);

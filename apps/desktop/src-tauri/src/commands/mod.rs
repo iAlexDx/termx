@@ -3,13 +3,16 @@ pub mod error;
 pub mod highlight;
 pub mod host_key;
 pub mod known_hosts;
+pub mod license;
 pub mod multiexec;
 pub mod profiles;
+pub mod scripts;
 pub mod serial;
 pub mod session;
 pub mod sftp;
 pub mod snippets;
 pub mod tunnels;
+pub mod updates;
 pub mod vault;
 
 /// Trabajo de CPU o disco fuera del runtime async (regla 2 del documento de arquitectura).
