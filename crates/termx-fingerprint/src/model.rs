@@ -17,6 +17,8 @@ pub enum Vendor {
     HpAruba,
     Juniper,
     Nokia,
+    /// `"mikrotik"` (no `mikro_tik`): es el id que usan la UI y los perfiles.
+    #[serde(rename = "mikrotik", alias = "mikro_tik")]
     MikroTik,
     Fortinet,
 }
@@ -89,4 +91,33 @@ pub struct ManualHint {
     pub os: NetOs,
     /// Si es `true`, la etiqueta manual gana siempre (prompts engañosos, jump hosts, etc.).
     pub force: bool,
+}
+
+#[cfg(test)]
+mod serde_ids {
+    use super::Vendor;
+
+    #[test]
+    fn vendor_ids_match_the_ui() {
+        let ids: Vec<String> = [
+            Vendor::Linux,
+            Vendor::Cisco,
+            Vendor::Huawei,
+            Vendor::HpComware,
+            Vendor::HpAruba,
+            Vendor::Juniper,
+            Vendor::Nokia,
+            Vendor::MikroTik,
+            Vendor::Fortinet,
+        ]
+        .iter()
+        .map(|v| serde_json::to_string(v).unwrap())
+        .collect();
+        assert_eq!(
+            ids.join(","),
+            r#""linux","cisco","huawei","hp_comware","hp_aruba","juniper","nokia","mikrotik","fortinet""#
+        );
+        let old: Vendor = serde_json::from_str(r#""mikro_tik""#).unwrap();
+        assert_eq!(old, Vendor::MikroTik);
+    }
 }

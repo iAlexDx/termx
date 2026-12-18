@@ -260,7 +260,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
           <div className="space-y-2">
             <div className="flex items-center gap-3 text-sm">
               <span className="text-neutral-400">{t("editor.tunnels")}</span>
-              <select className={field} value={tunnelMode} onChange={(e) => {
+              <select className={field} aria-label={t("editor.tunnels")} value={tunnelMode} onChange={(e) => {
                 const m = e.target.value as TunnelMode;
                 setTunnelMode(m);
                 if (m === "own" && tunnels.length === 0) setTunnels([{ ...EMPTY_TUNNEL }]);

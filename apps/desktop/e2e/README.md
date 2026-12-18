@@ -30,3 +30,22 @@ del terminal): memoria con N pestañas, tiempo de apertura y un volcado grande.
 target/release/termx-fake-device --persona cisco --port 2223 &
 TABS=50 FLOOD_MB=1024 node apps/desktop/e2e/perf.mjs
 ```
+
+`phase2.mjs` recorre la Fase 2 con tres simuladores (bastión Linux, Huawei con SFTP y
+MikroTik con Telnet):
+
+```bash
+mkdir -p /tmp/termx-e2e-sftp/docs /tmp/termx-e2e-upload
+printf 'sysname LAB-HW01\n' > /tmp/termx-e2e-sftp/config.cfg
+printf 'hostname LAB-RT01\n' > /tmp/termx-e2e-upload/running-config.txt
+target/debug/termx-fake-device --persona linux --port 2230 &
+target/debug/termx-fake-device --persona huawei --port 2231 --sftp-root /tmp/termx-e2e-sftp &
+target/debug/termx-fake-device --persona mikrotik --port 2232 --telnet-port 2323 &
+node apps/desktop/e2e/phase2.mjs
+```
+
+Crea una carpeta con credencial, un bastión y un equipo que salta por él con un túnel `-L`;
+acepta las dos llaves, comprueba el túnel y un SOCKS5 abierto desde el panel, usa el SFTP
+(carpeta nueva, subida por el mismo camino que soltar archivos, mover arrastrando, descarga),
+crea un snippet solo para Huawei, abre Telnet con login automático contra MikroTik (el snippet
+no aparece) y cambia a inglés.

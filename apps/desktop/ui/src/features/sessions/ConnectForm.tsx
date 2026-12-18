@@ -81,7 +81,7 @@ export function ConnectForm({ nodes, onConnect }: Props) {
           <div className="flex gap-2">
             <input className={input} placeholder={t("quick.host")} value={host} required
               onChange={(e) => setHost(e.target.value)} autoFocus />
-            <input className={`${field} w-24`} type="number" min={1} max={65535} value={port}
+            <input className={`${field} w-24`} type="number" min={1} max={65535} value={port} aria-label={t("editor.port")}
               onChange={(e) => setPort(Number(e.target.value))} />
           </div>
           <input className={input} placeholder={protocol === "ssh" ? t("quick.user") : t("quick.userOptional")}

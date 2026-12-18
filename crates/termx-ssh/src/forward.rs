@@ -280,10 +280,31 @@ async fn bind(addr: &str, port: u16) -> Result<TcpListener> {
         "*" => "0.0.0.0",
         a => a,
     };
-    TcpListener::bind((addr, port))
-        .await
-        .map_err(|e| SshError::Forward(format!("no se pudo escuchar en {addr}:{port}: {e}")))
+    // Al reconectar, el túnel de la sesión anterior puede tardar unos ms en soltar el
+    // puerto: se reintenta un momento antes de dar el puerto por ocupado.
+    let mut tries = 0;
+    loop {
+        match TcpListener::bind((addr, port)).await {
+            Ok(l) => return Ok(l),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AddrInUse
+                    && port != 0
+                    && tries < BIND_RETRIES =>
+            {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Err(e) => {
+                return Err(SshError::Forward(format!(
+                    "no se pudo escuchar en {addr}:{port}: {e}"
+                )));
+            }
+        }
+    }
 }
+
+/// 15 × 100 ms.
+const BIND_RETRIES: u32 = 15;
 
 /// Conexión que llegó por un túnel remoto → destino local.
 pub(crate) async fn serve_remote(
