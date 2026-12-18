@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use termx_fingerprint::{ExecMode, Vendor};
-use termx_session::{SessionEvent, SessionOptions, SessionSink};
+use termx_session::{CloseReason, SessionEvent, SessionOptions, SessionSink};
 use termx_ssh::{SshAuth, SshConfig};
 use termx_testkit::{self as fake_device, Persona};
 use tokio::sync::mpsc;
@@ -88,9 +88,10 @@ async fn open_write_fingerprint_and_close() {
 fn events_serialize_for_the_ui() {
     let ev = SessionEvent::Closed {
         exit_status: Some(0),
+        reason: CloseReason::Exited,
     };
     assert_eq!(
         serde_json::to_string(&ev).unwrap(),
-        r#"{"type":"closed","exitStatus":0}"#
+        r#"{"type":"closed","exitStatus":0,"reason":"exited"}"#
     );
 }

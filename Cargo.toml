@@ -6,6 +6,8 @@ members = [
     "crates/termx-ai",
     "crates/termx-session",
     "crates/termx-testkit",
+    "crates/termx-vault",
+    "crates/termx-profiles",
     "apps/termx-poc",
     "apps/desktop/src-tauri",
 ]
@@ -22,6 +24,8 @@ termx-ssh = { path = "crates/termx-ssh" }
 termx-ai = { path = "crates/termx-ai" }
 termx-session = { path = "crates/termx-session" }
 termx-testkit = { path = "crates/termx-testkit" }
+termx-vault = { path = "crates/termx-vault" }
+termx-profiles = { path = "crates/termx-profiles" }
 
 anyhow = "1"
 thiserror = "2"

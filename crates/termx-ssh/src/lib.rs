@@ -8,8 +8,13 @@
 //!   - `PtySession::events`: flujo de salida (`mpsc`, acotado → backpressure natural).
 //!   - `PtyWriter`: handle clonable para teclado, pegado, Multi-Exec y redimensionado.
 //!
+//! * Verificar la llave del host: fija (`Pinned`) o con un verificador asíncrono
+//!   (`Verify`), que en la app es `known_hosts` propio + pregunta al usuario (TOFU).
+//!
 //! Nada aquí bloquea: cada sesión vive en tareas Tokio propias y la UI solo
 //! recibe mensajes.
+
+pub mod known_hosts;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -17,7 +22,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use russh::client::{self, Handle, Msg};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, load_secret_key};
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, decode_secret_key, load_secret_key};
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect, Preferred, cipher, kex};
 use tokio::sync::mpsc;
 
@@ -32,6 +37,8 @@ pub enum SshError {
     AuthRejected,
     #[error("la llave del host no coincide con la esperada ({0})")]
     HostKeyMismatch(String),
+    #[error("llave del host rechazada ({0})")]
+    HostKeyRejected(String),
     #[error("el canal PTY se cerró")]
     ChannelClosed,
 }
@@ -47,6 +54,11 @@ pub enum SshAuth {
         path: PathBuf,
         passphrase: Option<String>,
     },
+    /// Llave en memoria (formato OpenSSH o PEM), p. ej. descifrada de la bóveda.
+    PrivateKeyPem {
+        pem: String,
+        passphrase: Option<String>,
+    },
 }
 
 impl std::fmt::Debug for SshAuth {
@@ -54,18 +66,39 @@ impl std::fmt::Debug for SshAuth {
         match self {
             SshAuth::Password(_) => f.write_str("Password(***)"),
             SshAuth::PrivateKey { path, .. } => write!(f, "PrivateKey({})", path.display()),
+            SshAuth::PrivateKeyPem { .. } => f.write_str("PrivateKeyPem(***)"),
         }
     }
 }
 
+/// Decide si se confía en la llave que presenta el servidor. La app lo implementa
+/// con `known_hosts` + un diálogo; los tests, con respuestas fijas.
+#[async_trait::async_trait]
+pub trait HostKeyVerifier: Send + Sync + 'static {
+    /// `true` = continuar la conexión. Se llama una vez por conexión, antes de autenticar.
+    async fn verify(&self, host: &str, port: u16, key: &PublicKey) -> bool;
+}
+
 /// Política de verificación de la llave del host.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub enum HostKeyPolicy {
-    /// Solo para la PoC / laboratorio. La app real usa `known_hosts` propio (TOFU).
+    /// Solo para la PoC / laboratorio. La app real usa `Verify` (known_hosts, TOFU).
     #[default]
     AcceptAny,
     /// Huella SHA-256 esperada, formato OpenSSH (`SHA256:...`).
     Pinned(String),
+    /// Verificador asíncrono (known_hosts propio + pregunta al usuario).
+    Verify(Arc<dyn HostKeyVerifier>),
+}
+
+impl std::fmt::Debug for HostKeyPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AcceptAny => f.write_str("AcceptAny"),
+            Self::Pinned(fp) => write!(f, "Pinned({fp})"),
+            Self::Verify(_) => f.write_str("Verify(..)"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +132,8 @@ impl SshConfig {
 
 /// Handler de eventos de russh. Guarda el banner del servidor y la huella de su llave.
 struct ClientHandler {
+    host: String,
+    port: u16,
     banner: Arc<OnceLock<String>>,
     host_key: HostKeyPolicy,
     seen_fingerprint: Arc<OnceLock<String>>,
@@ -111,14 +146,13 @@ impl client::Handler for ClientHandler {
         &mut self,
         key: &russh::keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
-        let fingerprint = match key {
-            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => {
-                key.fingerprint(HashAlg::Sha256).to_string()
-            }
+        let key = match key {
+            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
             russh::keys::PublicKeyOrCertificate::Certificate(cert) => {
-                cert.public_key().fingerprint(HashAlg::Sha256).to_string()
+                PublicKey::from(cert.public_key().clone())
             }
         };
+        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
         let _ = self.seen_fingerprint.set(fingerprint.clone());
         match &self.host_key {
             HostKeyPolicy::AcceptAny => {
@@ -127,6 +161,13 @@ impl client::Handler for ClientHandler {
             }
             HostKeyPolicy::Pinned(expected) if *expected == fingerprint => Ok(true),
             HostKeyPolicy::Pinned(_) => Err(SshError::HostKeyMismatch(fingerprint)),
+            HostKeyPolicy::Verify(verifier) => {
+                if verifier.verify(&self.host, self.port, &key).await {
+                    Ok(true)
+                } else {
+                    Err(SshError::HostKeyRejected(fingerprint))
+                }
+            }
         }
     }
 
@@ -142,6 +183,18 @@ impl client::Handler for ClientHandler {
         let _ = self.banner.set(id);
         Ok(())
     }
+}
+
+async fn auth_with_key(
+    handle: &mut Handle<ClientHandler>,
+    user: &str,
+    key: russh::keys::PrivateKey,
+) -> Result<client::AuthResult> {
+    // RSA: negociar rsa-sha2-256/512 si el servidor lo anuncia (ssh-rsa/SHA-1 solo como último recurso).
+    let hash = handle.best_supported_rsa_hash().await?.flatten();
+    Ok(handle
+        .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+        .await?)
 }
 
 /// Conexión SSH autenticada. Puede multiplexar varios canales (PTY, SFTP, túneles).
@@ -176,6 +229,8 @@ impl SshConnection {
         let banner = Arc::new(OnceLock::new());
         let seen_fingerprint = Arc::new(OnceLock::new());
         let handler = ClientHandler {
+            host: cfg.host.clone(),
+            port: cfg.port,
             banner: banner.clone(),
             host_key: cfg.host_key.clone(),
             seen_fingerprint: seen_fingerprint.clone(),
@@ -187,13 +242,11 @@ impl SshConnection {
             SshAuth::Password(pw) => handle.authenticate_password(&cfg.user, pw).await?,
             SshAuth::PrivateKey { path, passphrase } => {
                 let key = load_secret_key(path, passphrase.as_deref())?;
-                let hash = handle.best_supported_rsa_hash().await?.flatten();
-                handle
-                    .authenticate_publickey(
-                        &cfg.user,
-                        PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                    )
-                    .await?
+                auth_with_key(&mut handle, &cfg.user, key).await?
+            }
+            SshAuth::PrivateKeyPem { pem, passphrase } => {
+                let key = decode_secret_key(pem, passphrase.as_deref())?;
+                auth_with_key(&mut handle, &cfg.user, key).await?
             }
         };
         if !auth.success() {
@@ -231,6 +284,9 @@ impl SshConnection {
 
         tokio::spawn(async move {
             let mut exit_status = None;
+            // `clean` = el servidor cerró el canal (exit, logout). Si `wait()` devuelve
+            // `None` sin EOF/Close, la conexión se cayó (red, keepalive agotado).
+            let mut clean = false;
             while let Some(msg) = read_half.wait().await {
                 let event = match msg {
                     ChannelMsg::Data { data } => PtyEvent::Data(data),
@@ -240,14 +296,17 @@ impl SshConnection {
                         exit_status = Some(code);
                         continue;
                     }
-                    ChannelMsg::Eof | ChannelMsg::Close => break,
+                    ChannelMsg::Eof | ChannelMsg::Close => {
+                        clean = true;
+                        break;
+                    }
                     _ => continue,
                 };
                 if tx.send(event).await.is_err() {
                     break; // la UI cerró la sesión
                 }
             }
-            let _ = tx.send(PtyEvent::Closed { exit_status }).await;
+            let _ = tx.send(PtyEvent::Closed { exit_status, clean }).await;
         });
 
         Ok(PtySession {
@@ -270,7 +329,11 @@ impl SshConnection {
 #[derive(Debug, Clone)]
 pub enum PtyEvent {
     Data(Bytes),
-    Closed { exit_status: Option<u32> },
+    /// `clean = false`: la conexión se perdió sin que el servidor cerrara el canal.
+    Closed {
+        exit_status: Option<u32>,
+        clean: bool,
+    },
 }
 
 /// Sesión interactiva: un receptor de eventos y un escritor clonable.
@@ -298,5 +361,58 @@ impl PtyWriter {
             .window_change(cols, rows, 0, 0)
             .await
             .map_err(|_| SshError::ChannelClosed)
+    }
+}
+
+/// Datos públicos de una llave privada, para validarla al importarla en la bóveda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyInfo {
+    /// `ssh-ed25519`, `rsa-sha2-512`…
+    pub algorithm: String,
+    /// `SHA256:...`
+    pub fingerprint: String,
+    /// Línea para `authorized_keys`.
+    pub public_openssh: String,
+}
+
+/// Descifra y valida una llave privada (OpenSSH, PKCS#1/#8 PEM). Falla si la passphrase
+/// es incorrecta o falta.
+pub fn inspect_private_key(pem: &str, passphrase: Option<&str>) -> Result<KeyInfo> {
+    let key = decode_secret_key(pem, passphrase)?;
+    let public = key.public_key();
+    Ok(KeyInfo {
+        algorithm: public.algorithm().to_string(),
+        fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
+        public_openssh: public.to_openssh().map_err(russh::keys::Error::from)?,
+    })
+}
+
+/// Genera una llave Ed25519 nueva. Devuelve (privada en formato OpenSSH, datos públicos).
+pub fn generate_ed25519(comment: &str) -> Result<(String, KeyInfo)> {
+    let mut key =
+        russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+            .map_err(russh::keys::Error::from)?;
+    key.set_comment(comment);
+    let pem = key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .map_err(russh::keys::Error::from)?
+        .to_string();
+    let info = inspect_private_key(&pem, None)?;
+    Ok((pem, info))
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn generate_and_inspect_roundtrip() {
+        let (pem, info) = generate_ed25519("termx@test").unwrap();
+        assert!(pem.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
+        assert_eq!(info.algorithm, "ssh-ed25519");
+        assert!(info.fingerprint.starts_with("SHA256:"));
+        assert!(info.public_openssh.starts_with("ssh-ed25519 "));
+        assert_eq!(inspect_private_key(&pem, None).unwrap(), info);
+        assert!(inspect_private_key("basura", None).is_err());
     }
 }

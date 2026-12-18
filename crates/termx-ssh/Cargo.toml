@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 russh = { workspace = true }
+async-trait = { workspace = true }
+rand = { workspace = true }
 tokio = { workspace = true }
 bytes = { workspace = true }
 thiserror = { workspace = true }
