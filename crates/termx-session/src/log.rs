@@ -67,10 +67,8 @@ impl SessionLogger {
         if let Some(dir) = opts.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&opts.path)?;
+        // Nunca mezclar dos sesiones en un archivo (dos paneles abiertos en el mismo segundo).
+        let (file, path) = open_unique(&opts.path)?;
         let (tx, rx) = mpsc::channel(1024);
         let dropped = Arc::new(AtomicU64::new(0));
         let writer = Writer {
@@ -81,11 +79,7 @@ impl SessionLogger {
             dropped: dropped.clone(),
         };
         tokio::task::spawn_blocking(move || writer.run(rx));
-        Ok(Self {
-            tx,
-            dropped,
-            path: opts.path.clone(),
-        })
+        Ok(Self { tx, dropped, path })
     }
 
     pub fn path(&self) -> &Path {
@@ -107,6 +101,38 @@ impl SessionLogger {
     pub fn note(&self, text: impl Into<String>) {
         let _ = self.tx.try_send(Msg::Note(Local::now(), text.into()));
     }
+}
+
+/// Crea `ruta`, o `ruta-2`, `ruta-3`… si ya existe.
+fn open_unique(path: &Path) -> std::io::Result<(File, PathBuf)> {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for n in 1..1000 {
+        let candidate = if n == 1 {
+            path.to_path_buf()
+        } else {
+            path.with_file_name(format!("{stem}-{n}{ext}"))
+        };
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => return Ok((f, candidate)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "demasiados logs con el mismo nombre",
+    ))
 }
 
 struct Writer {

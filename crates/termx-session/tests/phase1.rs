@@ -306,6 +306,27 @@ fn regex_lite_timestamp() -> impl Fn(&str) -> bool {
 }
 
 #[tokio::test]
+async fn two_sessions_never_share_a_log_file() {
+    let port = fake_device::spawn(Persona::Cisco, 0).await.unwrap();
+    let opts = LogOptions::in_dir(&temp_dir(), "rt", true);
+    let open = || {
+        let (s, rx) = sink();
+        let opts = SessionOptions {
+            log: Some(opts.clone()),
+            ..Default::default()
+        };
+        async move { (termx_session::open(&cfg(port), opts, s).await.unwrap(), rx) }
+    };
+    let ((a, _ra), (b, _rb)) = tokio::join!(open(), open());
+    let (pa, pb) = (
+        a.info.log_path.clone().unwrap(),
+        b.info.log_path.clone().unwrap(),
+    );
+    assert_ne!(pa, pb);
+    assert!(pa.ends_with(".log") && pb.ends_with(".log"));
+}
+
+#[tokio::test]
 async fn flow_control_pauses_until_ui_acks() {
     let port = fake_device::spawn(Persona::Cisco, 0).await.unwrap();
     let opts = SessionOptions {
