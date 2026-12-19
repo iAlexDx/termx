@@ -20,6 +20,8 @@ use tokio::net::{TcpListener, TcpStream};
 pub struct LlmOptions {
     /// Retraso artificial antes de cada respuesta de chat (para ver el "pensando…").
     pub delay: Duration,
+    /// Modelo que anuncia `/v1/models` (como `llama-server --alias`). `None` = el de siempre.
+    pub openai_model: Option<String>,
 }
 
 /// Contadores del simulador.
@@ -106,10 +108,17 @@ async fn serve(mut sock: TcpStream, stats: &LlmStats, opts: &LlmOptions) -> std:
             200,
             json!({ "models": [{ "name": "qwen2.5-coder:7b" }, { "name": "llama3.2:3b" }] }),
         ),
-        ("GET", "/v1/models") => (
-            200,
-            json!({ "object": "list", "data": [{ "id": "qwen2.5-coder-7b-instruct", "object": "model" }] }),
-        ),
+        ("GET", "/health") => (200, json!({ "status": "ok" })),
+        ("GET", "/v1/models") => {
+            let id = opts
+                .openai_model
+                .as_deref()
+                .unwrap_or("qwen2.5-coder-7b-instruct");
+            (
+                200,
+                json!({ "object": "list", "data": [{ "id": id, "object": "model" }] }),
+            )
+        }
         ("POST", "/api/generate") => {
             stats.releases.fetch_add(1, Ordering::Relaxed);
             (200, json!({ "done": true }))

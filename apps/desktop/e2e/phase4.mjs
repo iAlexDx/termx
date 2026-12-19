@@ -168,7 +168,9 @@ try {
   await waitFind(() => css('[data-testid="ai-settings"]'));
   await sleep(300);
   await shot("01-ajustes-apagada");
-  await click(await css('[data-testid="ai-detect"]'));
+  // Por defecto se propone el motor integrado; aquí se prueba un motor externo (Ollama).
+  await setInput(await css('[data-testid="ai-provider"]'), "ollama");
+  await click(await waitFind(() => css('[data-testid="ai-detect"]')));
   await waitFind(() => xp(`//ul[@data-testid="ai-detected"]//button[contains(., "Ollama")]`), 8000);
   st = await llmStats();
   expect(st.chats === 0, "detectar no debe preguntar nada al modelo");

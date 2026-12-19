@@ -6,3 +6,8 @@ dist/
 *.log
 apps/desktop/src-tauri/gen/
 apps/desktop/ui/dist/
+
+# Motor de IA descargado por apps/desktop/scripts/fetch-engine.mjs
+apps/desktop/src-tauri/engine/
+apps/desktop/src-tauri/engine-macos/
+apps/desktop/src-tauri/binaries/

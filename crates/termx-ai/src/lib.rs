@@ -6,6 +6,8 @@
 //!   adaptador, cliente HTTP ni tarea: coste cero en RAM/CPU.
 //! * [`AiAdapter`] es el puerto (patrón adaptador). Implementaciones incluidas:
 //!   [`providers::OllamaAdapter`] y [`providers::OpenAiCompatAdapter`] (LM Studio, llama.cpp).
+//! * [`engine`]: motor integrado (`llama-server` incluido en el instalador) y descarga de
+//!   modelos, para no tener que instalar Ollama ni LM Studio aparte.
 //! * [`DeviceContext`] es el único dato que entra: lo construye la app a partir del motor
 //!   de fingerprinting. Este crate no sabe nada de SSH.
 //! * Las sugerencias se devuelven como texto para **insertar**; no existe ninguna ruta
@@ -14,6 +16,7 @@
 mod adapter;
 mod context;
 mod controller;
+pub mod engine;
 pub mod providers;
 mod safety;
 mod sanitize;

@@ -69,3 +69,57 @@ jobs:
         run: cargo build -p termx-poc --no-default-features --locked
       - name: App de escritorio sin IA (--no-default-features)
         run: cargo clippy -p termx-desktop --no-default-features --all-targets --locked
+
+  # El motor de IA integrado de verdad: llama-server de la versión fijada en
+  # apps/desktop/scripts/fetch-engine.mjs + un modelo GGUF diminuto (stories260K, ~1 MB).
+  # Comprueba que TermX lo arranca con sus argumentos, chatea con él y lo cierra.
+  engine:
+    name: Motor de IA integrado (llama.cpp real) · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: engine
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Descargar llama-server
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/fetch-engine.mjs
+      - name: Modelo diminuto y ruta del motor
+        shell: bash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/stories260K.gguf" \
+            https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
+          echo "TERMX_REAL_MODEL=$RUNNER_TEMP/stories260K.gguf" >> "$GITHUB_ENV"
+          src=apps/desktop/src-tauri
+          if [ "$RUNNER_OS" = macOS ]; then
+            # En el .app las .dylib van a Contents/Frameworks; aquí, junto al ejecutable.
+            server=$(ls $src/binaries/llama-server-*)
+            cp $src/engine-macos/*.dylib $src/binaries/ 2>/dev/null || true
+          else
+            server=$(ls $src/engine/*/llama-server*)
+          fi
+          echo "TERMX_REAL_LLAMA_SERVER=$PWD/$server" >> "$GITHUB_ENV"
+          "$server" --version
+      - name: TermX arranca, usa y cierra el motor real
+        run: cargo test -p termx-poc --test managed_engine --locked -- --nocapture
+
+  # Los modelos del catálogo (crates/termx-ai/src/engine/catalog.rs) siguen existiendo en
+  # Hugging Face con el mismo tamaño y SHA-256.
+  ai-catalog:
+    name: Catálogo de modelos de IA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node apps/desktop/scripts/check-ai-catalog.mjs

@@ -26,6 +26,7 @@ pub fn run() {
             };
             std::fs::create_dir_all(&dir)?;
             app.manage(state::AppState::new(&dir));
+            commands::ai::init_engine(app.handle());
             commands::ai::restore(app.handle());
             Ok(())
         })
@@ -88,6 +89,11 @@ pub fn run() {
             commands::ai::ai_disable,
             commands::ai::ai_suggest,
             commands::ai::ai_insert,
+            commands::ai::ai_engine,
+            commands::ai::ai_model_download,
+            commands::ai::ai_model_cancel,
+            commands::ai::ai_model_delete,
+            commands::ai::ai_model_import,
             commands::license::license_status,
             commands::license::license_activate,
             commands::license::license_activate_file,
@@ -108,6 +114,12 @@ pub fn run() {
             commands::updates::update_install,
             commands::updates::app_relaunch,
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar TermX");
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar TermX")
+        .run(|app, event| {
+            // Al salir, el motor de IA integrado se cierra con la app (no queda huérfano).
+            if let tauri::RunEvent::Exit = event {
+                commands::ai::shutdown(app);
+            }
+        });
 }

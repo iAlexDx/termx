@@ -2,6 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::adapter::{AiAdapter, AiError, ProviderInfo, ProviderKind};
 use crate::context::{CopilotTask, DeviceContext, Suggestion};
+use crate::engine::{EngineConfig, EngineError, ManagedEngine};
 use crate::providers::{OllamaAdapter, OpenAiCompatAdapter};
 use crate::sanitize::{RedactingSanitizer, Sanitizer};
 
@@ -14,6 +15,8 @@ pub struct AiConfig {
     pub model: Option<String>,
     /// Líneas de consola que se envían como contexto.
     pub context_lines: usize,
+    /// Solo para [`ProviderKind::Builtin`]: motor y modelo que arranca TermX.
+    pub engine: Option<EngineConfig>,
 }
 
 impl Default for AiConfig {
@@ -23,6 +26,7 @@ impl Default for AiConfig {
             base_url: crate::providers::OLLAMA_DEFAULT_URL.to_string(),
             model: None,
             context_lines: 40,
+            engine: None,
         }
     }
 }
@@ -34,6 +38,8 @@ enum State {
         adapter: Arc<dyn AiAdapter>,
         model: String,
         context_lines: usize,
+        /// Proceso del motor integrado; se mata al apagar.
+        engine: Option<Box<ManagedEngine>>,
     },
 }
 
@@ -59,31 +65,57 @@ impl AiController {
     }
 
     /// Enciende la IA: valida que el endpoint sea local, detecta modelos y crea el adaptador.
-    pub async fn enable(&self, cfg: AiConfig) -> Result<ProviderInfo, AiError> {
-        // 1) Sondeo con un modelo provisional para listar los instalados.
-        let probe = build_adapter(&cfg, String::new())?;
-        let info = probe.probe().await?;
-        let model = match cfg.model.clone() {
-            Some(m) => m,
-            None => info.models.first().cloned().ok_or(AiError::NoModels)?,
+    /// Con el motor integrado, primero arranca `llama-server` con el modelo elegido.
+    /// Si algo falla, lo que estuviera encendido sigue igual.
+    pub async fn enable(&self, mut cfg: AiConfig) -> Result<ProviderInfo, AiError> {
+        let engine = match (cfg.provider, cfg.engine.take()) {
+            (ProviderKind::Builtin, Some(engine_cfg)) => {
+                let engine = ManagedEngine::start(&engine_cfg).await?;
+                cfg.base_url = engine.base_url().to_string();
+                cfg.model = Some(engine.alias().to_string());
+                Some(Box::new(engine))
+            }
+            (ProviderKind::Builtin, None) => return Err(EngineError::NoModel.into()),
+            _ => None,
         };
-        // 2) Adaptador definitivo.
+        let (info, model) = match probe_model(&cfg).await {
+            Ok(v) => v,
+            Err(e) => {
+                if let Some(engine) = engine {
+                    engine.stop().await;
+                }
+                return Err(e);
+            }
+        };
         let adapter = build_adapter(&cfg, model.clone())?;
-        *self.state.write().expect("lock IA") = State::Enabled {
-            adapter,
-            model,
-            context_lines: cfg.context_lines,
-        };
+        let previous = std::mem::replace(
+            &mut *self.state.write().expect("lock IA"),
+            State::Enabled {
+                adapter,
+                model,
+                context_lines: cfg.context_lines,
+                engine,
+            },
+        );
+        shutdown(previous).await;
         Ok(info)
+    }
+
+    /// PID del motor integrado en marcha (para pruebas y diagnóstico).
+    pub fn engine_pid(&self) -> Option<u32> {
+        match &*self.state.read().expect("lock IA") {
+            State::Enabled {
+                engine: Some(e), ..
+            } => e.pid(),
+            _ => None,
+        }
     }
 
     /// Apaga la IA: suelta el adaptador (y su pool HTTP) y pide al proveedor liberar el modelo.
     pub async fn disable(&self) {
         let previous =
             std::mem::replace(&mut *self.state.write().expect("lock IA"), State::Disabled);
-        if let State::Enabled { adapter, .. } = previous {
-            adapter.release().await;
-        }
+        shutdown(previous).await;
     }
 
     pub fn active_model(&self) -> Option<String> {
@@ -125,10 +157,33 @@ impl AiController {
     }
 }
 
+/// Sondea el proveedor y elige el modelo (el pedido o el primero instalado).
+async fn probe_model(cfg: &AiConfig) -> Result<(ProviderInfo, String), AiError> {
+    let info = build_adapter(cfg, String::new())?.probe().await?;
+    let model = match cfg.model.clone() {
+        Some(m) => m,
+        None => info.models.first().cloned().ok_or(AiError::NoModels)?,
+    };
+    Ok((info, model))
+}
+
+/// Suelta el adaptador, pide al proveedor liberar el modelo y mata el motor integrado.
+async fn shutdown(state: State) {
+    if let State::Enabled {
+        adapter, engine, ..
+    } = state
+    {
+        adapter.release().await;
+        if let Some(engine) = engine {
+            engine.stop().await;
+        }
+    }
+}
+
 fn build_adapter(cfg: &AiConfig, model: String) -> Result<Arc<dyn AiAdapter>, AiError> {
     Ok(match cfg.provider {
         ProviderKind::Ollama => Arc::new(OllamaAdapter::new(&cfg.base_url, model)?),
-        kind @ (ProviderKind::LmStudio | ProviderKind::LlamaCpp) => {
+        kind @ (ProviderKind::Builtin | ProviderKind::LmStudio | ProviderKind::LlamaCpp) => {
             Arc::new(OpenAiCompatAdapter::new(kind, &cfg.base_url, model)?)
         }
     })

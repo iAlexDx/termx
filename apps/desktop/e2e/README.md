@@ -98,6 +98,18 @@ APP=/tmp/termx-ai LABEL=con-ia-apagada node apps/desktop/e2e/ai-perf.mjs
 APP=/tmp/termx-noai LABEL=sin-ia node apps/desktop/e2e/ai-perf.mjs
 ```
 
+`builtin-ai.mjs` recorre el **motor de IA integrado**: TermX propone su propio motor, descarga
+un modelo (desde un servidor local lento, para ver progreso y cancelación), importa un `.gguf`,
+arranca el motor y el copiloto responde a través de él. `termx-fake-llm` hace de `llama-server`:
+
+```bash
+target/debug/termx-fake-device --persona huawei --port 2250 &
+DISPLAY=:99 TERMX_DATA_DIR=/tmp/termx-e2e-data \
+  TERMX_LLAMA_SERVER=$PWD/target/debug/termx-fake-llm \
+  TERMX_AI_DOWNLOAD_BASE=http://127.0.0.1:8899 tauri-driver --port 4444 &
+node apps/desktop/e2e/builtin-ai.mjs
+```
+
 `themes.mjs` recorre los temas de color (Violeta, Océano, Bosque, Brasa y Claro) con un Cisco:
 comprueba el fondo de cada tema, el menú de temas y que el elegido se recuerda al recargar.
 

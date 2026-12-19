@@ -5,10 +5,11 @@ import type { CmdError } from "./error";
 import type { SessionId } from "./session";
 import type { Lang } from "../i18n";
 
-export type ProviderKind = "ollama" | "lm_studio" | "llama_cpp";
+export type ProviderKind = "builtin" | "ollama" | "lm_studio" | "llama_cpp";
 export type Risk = "low" | "config" | "destructive";
 
 export const DEFAULT_URLS: Record<ProviderKind, string> = {
+  builtin: "",
   ollama: "http://localhost:11434",
   lm_studio: "http://localhost:1234",
   llama_cpp: "http://localhost:8080",
@@ -57,3 +58,39 @@ export const aiSuggest = (id: SessionId, task: CopilotTask, lang: Lang) =>
   invoke<CopilotAnswer>("ai_suggest", { id, task, lang });
 /** Escribe el comando en la línea sin Enter (Rust quita saltos de línea y controles). */
 export const aiInsert = (id: SessionId, text: string) => invoke<void>("ai_insert", { id, text });
+
+// ── Motor integrado (llama-server incluido en TermX) ─────────────────────────────────
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  file: string;
+  size: number;
+  license: string;
+  ramGb: number;
+  recommended: boolean;
+  installed: boolean;
+}
+
+export interface DownloadProgress {
+  id: string;
+  done: number;
+  total: number;
+  state: "running" | "done" | "cancelled" | "error";
+  error: CmdError | null;
+}
+
+export interface EngineInfo {
+  /** `true` = esta instalación trae llama-server. */
+  bundled: boolean;
+  catalog: CatalogEntry[];
+  installed: { file: string; size: number }[];
+  download: DownloadProgress | null;
+  modelsDir: string;
+}
+
+/** `null` = TermX compilado sin IA. */
+export const aiEngine = () => invoke<EngineInfo | null>("ai_engine");
+export const aiModelDownload = (id: string) => invoke<void>("ai_model_download", { id });
+export const aiModelCancel = () => invoke<void>("ai_model_cancel");
+export const aiModelDelete = (file: string) => invoke<EngineInfo>("ai_model_delete", { file });
+export const aiModelImport = (path: string) => invoke<EngineInfo>("ai_model_import", { path });
