@@ -60,6 +60,11 @@ impl Paths {
     pub fn ai(&self) -> PathBuf {
         self.dir.join("ai.json")
     }
+    /// Modelos GGUF del motor de IA integrado.
+    #[cfg(feature = "ai")]
+    pub fn ai_models(&self) -> PathBuf {
+        self.dir.join("ai-models")
+    }
 }
 
 /// Túnel abierto en una sesión.
@@ -188,7 +193,7 @@ impl AppState {
             scripts: ScriptRuns::default(),
             updates: Mutex::new(updates),
             #[cfg(feature = "ai")]
-            ai: crate::commands::ai::AiState::load(&paths.ai()),
+            ai: crate::commands::ai::AiState::load(&paths.ai(), paths.ai_models()),
             highlight: Mutex::new(highlight),
             highlight_save: tokio::sync::Mutex::new(()),
             highlight_rules,

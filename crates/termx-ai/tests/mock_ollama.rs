@@ -71,6 +71,7 @@ async fn toggle_detects_models_suggests_sanitized_and_classifies_risk() {
             base_url: url,
             model: None,
             context_lines: 20,
+            engine: None,
         })
         .await
         .unwrap();

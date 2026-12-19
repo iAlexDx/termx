@@ -5082,6 +5082,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "termx-risk",
  "termx-testkit",
  "thiserror 2.0.21",

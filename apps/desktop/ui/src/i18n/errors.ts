@@ -44,6 +44,15 @@ const KNOWN: Record<string, MessageKey> = {
   aiBadResponse: "errors.aiBadResponse",
   aiNoModels: "errors.aiNoModels",
   aiNotBuilt: "errors.aiNotBuilt",
+  aiNoEngine: "errors.aiNoEngine",
+  aiNoModel: "errors.aiNoModel",
+  aiEngineFailed: "errors.aiEngineFailed",
+  aiEngineTimeout: "errors.aiEngineTimeout",
+  aiDownloadCancelled: "errors.aiDownloadCancelled",
+  aiDownloadCorrupt: "errors.aiDownloadCorrupt",
+  aiDownloadNetwork: "errors.aiDownloadNetwork",
+  aiDisk: "errors.aiDisk",
+  aiNotGguf: "errors.aiNotGguf",
   needsLicense: "errors.needsLicense",
   licenseSignature: "errors.licenseSignature",
   licenseMalformed: "errors.licenseMalformed",
@@ -60,6 +69,7 @@ const KNOWN: Record<string, MessageKey> = {
 const WITH_DETAIL = new Set([
   "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
   "telnet", "serial", "jumpNotSsh", "jumpCycle", "patternInvalid", "aiBadUrl", "aiUnavailable", "aiBadResponse",
+  "aiEngineFailed", "aiEngineTimeout", "aiDownloadNetwork", "aiDisk",
   "updater",
 ]);
 

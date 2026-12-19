@@ -340,6 +340,7 @@ async fn enable_ai(args: &AiArgs) -> Option<termx_ai::AiController> {
             .unwrap_or_else(|| default_url.to_string()),
         model: args.ai_model.clone(),
         context_lines: 40,
+        engine: None,
     };
     match ai.enable(cfg).await {
         Ok(info) => {

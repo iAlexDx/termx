@@ -3,7 +3,7 @@
 // `true` = publicación (firmas reales obligatorias); `false` = ensayo (firmas de prueba).
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, statSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const [os, release] = process.argv.slice(2);
 const isRelease = release === "true";
@@ -75,6 +75,39 @@ if (os === "macOS") {
 
 if (os === "Linux") {
   if (!find(/\.deb$/).length) bad("no se generó el .deb");
+}
+
+// ── Motor de IA integrado (llama-server) dentro del paquete y ejecutable ────────────────
+const engineRuns = (exe, where) => {
+  // Como TermX al arrancarlo: con sus bibliotecas en LD_LIBRARY_PATH (Linux).
+  const env = { ...process.env, LD_LIBRARY_PATH: dirname(exe) };
+  const r = spawnSync(exe, ["--version"], { encoding: "utf8", env });
+  const text = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  if (r.status === 0 && /version/i.test(text)) ok(`motor de IA integrado (${where}): ${text.trim().split("\n").pop()}`);
+  else bad(`el motor de IA no arranca (${where}): ${r.error?.message ?? text}`);
+};
+if (os === "macOS") {
+  for (const app of bundles.filter((f) => /\.app[\\/]Contents[\\/]Info\.plist$/.test(f)).map((f) => f.replace(/[\\/]Contents[\\/]Info\.plist$/, ""))) {
+    const exe = join(app, "Contents", "MacOS", "llama-server");
+    if (existsSync(exe)) engineRuns(exe, app);
+    else bad(`falta el motor de IA en ${app}`);
+  }
+}
+if (os === "Linux") {
+  for (const deb of find(/\.deb$/)) {
+    const dir = join("target", "verify-deb");
+    run("rm", ["-rf", dir]);
+    run("dpkg-deb", ["-x", deb, dir]);
+    const exe = run("find", [dir, "-name", "llama-server", "-type", "f"]).trim().split("\n")[0];
+    if (exe) engineRuns(exe, deb);
+    else bad(`falta el motor de IA en ${deb}`);
+  }
+}
+if (os === "Windows") {
+  // Tauri deja los recursos junto al .exe compilado, lo mismo que instala el MSI/NSIS.
+  const exe = files.find((f) => /[\\/]release[\\/]engine[\\/]windows-[^\\/]+[\\/]llama-server\.exe$/.test(f));
+  if (exe) engineRuns(exe, exe);
+  else bad("falta el motor de IA (target/release/engine/windows-*/llama-server.exe)");
 }
 
 if (failed) process.exit(1);

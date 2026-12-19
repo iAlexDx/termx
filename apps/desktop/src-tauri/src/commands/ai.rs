@@ -38,10 +38,12 @@ pub struct AiStatus {
 
 #[cfg(feature = "ai")]
 mod enabled {
-    use std::path::Path;
-    use std::sync::Mutex;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
 
     use serde::{Deserialize, Serialize};
+    use tauri::{Emitter, Manager};
+    use termx_ai::engine::{self, CancelFlag, CatalogModel, EngineConfig, EngineError};
     use termx_ai::{
         AiConfig, AiController, AiError, CopilotTask, DeviceContext, Language, ProviderInfo,
         ProviderKind, Risk, providers,
@@ -58,7 +60,7 @@ mod enabled {
         pub enabled: bool,
         pub provider: ProviderKind,
         pub base_url: String,
-        /// `None` = el primer modelo instalado.
+        /// `None` = el primer modelo instalado. Con el motor integrado, el archivo `.gguf`.
         pub model: Option<String>,
         pub context_lines: usize,
     }
@@ -67,7 +69,8 @@ mod enabled {
         fn default() -> Self {
             Self {
                 enabled: false,
-                provider: ProviderKind::Ollama,
+                // El motor integrado: no hay que instalar nada aparte.
+                provider: ProviderKind::Builtin,
                 base_url: providers::OLLAMA_DEFAULT_URL.into(),
                 model: None,
                 context_lines: 40,
@@ -98,6 +101,7 @@ mod enabled {
                 base_url: self.base_url.trim().to_string(),
                 model: self.model.clone().filter(|m| !m.trim().is_empty()),
                 context_lines: self.context_lines.clamp(5, 200),
+                engine: None,
             }
         }
     }
@@ -109,10 +113,53 @@ mod enabled {
         /// Modelos del proveedor activo, último error y si está arrancando.
         runtime: Mutex<(Vec<String>, Option<CmdError>, bool)>,
         save: tokio::sync::Mutex<()>,
+        /// `llama-server` incluido en el instalador (`None` = esta instalación no lo trae).
+        server: OnceLock<Option<PathBuf>>,
+        models_dir: PathBuf,
+        /// Descarga de modelo en curso.
+        download: Mutex<Option<(DownloadProgress, CancelFlag)>>,
+    }
+
+    /// Progreso de la descarga de un modelo (evento `ai-download` y `ai_engine`).
+    #[derive(Debug, Clone, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct DownloadProgress {
+        pub id: String,
+        pub done: u64,
+        pub total: u64,
+        /// `running`, `done`, `cancelled` o `error`.
+        pub state: &'static str,
+        pub error: Option<CmdError>,
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct CatalogEntry {
+        #[serde(flatten)]
+        pub model: CatalogModel,
+        pub installed: bool,
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct InstalledModel {
+        pub file: String,
+        pub size: u64,
+    }
+
+    /// Motor integrado: si viene incluido, qué modelos hay y qué se está descargando.
+    #[derive(Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct EngineInfo {
+        pub bundled: bool,
+        pub catalog: Vec<CatalogEntry>,
+        pub installed: Vec<InstalledModel>,
+        pub download: Option<DownloadProgress>,
+        pub models_dir: String,
     }
 
     impl AiState {
-        pub fn load(path: &Path) -> Self {
+        pub fn load(path: &Path, models_dir: PathBuf) -> Self {
             let settings = AiSettings::load(path);
             let starting = settings.enabled;
             Self {
@@ -120,7 +167,71 @@ mod enabled {
                 settings: Mutex::new(settings),
                 runtime: Mutex::new((Vec::new(), None, starting)),
                 save: tokio::sync::Mutex::new(()),
+                server: OnceLock::new(),
+                models_dir,
+                download: Mutex::new(None),
             }
+        }
+
+        pub fn engine_log(&self) -> PathBuf {
+            self.models_dir.join("engine.log")
+        }
+
+        fn server(&self) -> Option<PathBuf> {
+            self.server.get().cloned().flatten()
+        }
+
+        pub fn engine_info(&self) -> EngineInfo {
+            let installed = engine::installed_models(&self.models_dir);
+            EngineInfo {
+                bundled: self.server().is_some(),
+                catalog: engine::CATALOG
+                    .iter()
+                    .map(|m| CatalogEntry {
+                        model: *m,
+                        installed: installed.iter().any(|(f, _)| f == m.file),
+                    })
+                    .collect(),
+                installed: installed
+                    .into_iter()
+                    .map(|(file, size)| InstalledModel { file, size })
+                    .collect(),
+                download: self
+                    .download
+                    .lock()
+                    .ok()
+                    .and_then(|d| d.as_ref().map(|(p, _)| p.clone())),
+                models_dir: self.models_dir.display().to_string(),
+            }
+        }
+
+        /// Ajustes → configuración del controlador. Con el motor integrado resuelve el
+        /// ejecutable y el modelo: el elegido, si no el recomendado, si no el primero instalado.
+        fn resolve(&self, settings: &AiSettings) -> Result<AiConfig, CmdError> {
+            let mut cfg = settings.config();
+            if settings.provider != ProviderKind::Builtin {
+                return Ok(cfg);
+            }
+            let server = self
+                .server()
+                .ok_or(AiError::Engine(EngineError::NoServer))?;
+            let installed = engine::installed_models(&self.models_dir);
+            let chosen = cfg
+                .model
+                .take()
+                .filter(|m| installed.iter().any(|(f, _)| f == m))
+                .or_else(|| {
+                    engine::CATALOG
+                        .iter()
+                        .filter(|m| installed.iter().any(|(f, _)| f == m.file))
+                        .min_by_key(|m| !m.recommended)
+                        .map(|m| m.file.to_string())
+                })
+                .or_else(|| installed.first().map(|(f, _)| f.clone()))
+                .ok_or(AiError::Engine(EngineError::NoModel))?;
+            let log = self.engine_log();
+            cfg.engine = Some(EngineConfig::new(server, self.models_dir.join(chosen), log));
+            Ok(cfg)
         }
 
         pub fn settings(&self) -> AiSettings {
@@ -163,14 +274,17 @@ mod enabled {
 
         /// Enciende con estos ajustes. Si falla, lo que hubiera encendido sigue igual.
         pub async fn enable(&self, path: &Path, mut settings: AiSettings) -> Result<(), CmdError> {
-            match self.controller.enable(settings.config()).await {
+            let result = match self.resolve(&settings) {
+                Ok(cfg) => self.controller.enable(cfg).await.map_err(CmdError::from),
+                Err(e) => Err(e),
+            };
+            match result {
                 Ok(info) => {
                     settings.enabled = true;
                     self.set_runtime(Some(info.models), None);
                     self.store(path, settings).await
                 }
                 Err(e) => {
-                    let e = CmdError::from(e);
                     self.set_runtime(None, Some(e.clone()));
                     Err(e)
                 }
@@ -188,6 +302,9 @@ mod enabled {
 
     impl From<AiError> for CmdError {
         fn from(e: AiError) -> Self {
+            if let AiError::Engine(e) = e {
+                return e.into();
+            }
             let code = match &e {
                 AiError::Disabled => "aiDisabled",
                 AiError::NonLocalEndpoint(_) => "aiNonLocal",
@@ -195,8 +312,59 @@ mod enabled {
                 AiError::Http(_) => "aiUnavailable",
                 AiError::BadResponse(_) => "aiBadResponse",
                 AiError::NoModels => "aiNoModels",
+                AiError::Engine(_) => unreachable!(),
             };
             CmdError::new(code, e.to_string())
+        }
+    }
+
+    impl From<EngineError> for CmdError {
+        fn from(e: EngineError) -> Self {
+            let code = match &e {
+                EngineError::NoServer => "aiNoEngine",
+                EngineError::NoModel => "aiNoModel",
+                EngineError::Spawn(_) | EngineError::Exited { .. } => "aiEngineFailed",
+                EngineError::Timeout { .. } => "aiEngineTimeout",
+                EngineError::Cancelled => "aiDownloadCancelled",
+                EngineError::Corrupt => "aiDownloadCorrupt",
+                EngineError::Http(_) => "aiDownloadNetwork",
+                EngineError::Io(_) => "aiDisk",
+            };
+            CmdError::new(code, e.to_string())
+        }
+    }
+
+    /// Busca el motor incluido en los recursos de la app (o junto al ejecutable, en modo
+    /// portable y en desarrollo). Solo mira el disco: no arranca nada.
+    pub fn init_engine(app: &tauri::AppHandle) {
+        let mut roots = Vec::new();
+        if let Ok(dir) = app.path().resource_dir() {
+            roots.push(dir);
+        }
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            roots.push(dir);
+        }
+        // `cargo tauri dev`: el motor descargado por fetch-engine.mjs en src-tauri/engine.
+        if cfg!(debug_assertions) {
+            roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        }
+        let server = engine::find_server(&roots);
+        tracing::info!(?server, "motor de IA integrado");
+        let state = app.state::<AppState>();
+        // Un motor que quedó en marcha tras un cierre forzado de TermX.
+        engine::reap_stale(&state.ai.engine_log());
+        let _ = state.ai.server.set(server);
+    }
+
+    /// Al cerrar la app: mata el motor integrado si está en marcha. El ajuste guardado no
+    /// cambia (si estaba encendida, vuelve a encenderse al abrir).
+    pub fn shutdown(app: &tauri::AppHandle) {
+        let ai = app.state::<AppState>().ai.controller.clone();
+        if ai.is_enabled() {
+            tauri::async_runtime::block_on(ai.disable());
         }
     }
 
@@ -250,6 +418,175 @@ mod enabled {
     pub async fn ai_disable(state: State<'_, AppState>) -> Result<AiStatus, CmdError> {
         state.ai.disable(&state.paths.ai()).await?;
         Ok(state.ai.status())
+    }
+
+    #[tauri::command]
+    pub fn ai_engine(state: State<'_, AppState>) -> EngineInfo {
+        state.ai.engine_info()
+    }
+
+    /// Descarga un modelo del catálogo en segundo plano. El progreso llega por el evento
+    /// `ai-download`. Es lo único de la IA que sale a Internet, y solo al pulsar «Descargar».
+    #[tauri::command]
+    pub fn ai_model_download(
+        app: tauri::AppHandle,
+        state: State<'_, AppState>,
+        id: String,
+    ) -> Result<(), CmdError> {
+        crate::edition::require(crate::edition::Capability::Ai)?;
+        state.require(termx_license::Feature::AiCopilot)?;
+        let model = engine::catalog::find(&id)
+            .ok_or_else(|| CmdError::new("invalid", "modelo desconocido"))?;
+        let cancel = CancelFlag::default();
+        {
+            let mut slot = state
+                .ai
+                .download
+                .lock()
+                .map_err(|_| CmdError::internal("lock"))?;
+            if matches!(&*slot, Some((p, _)) if p.state == "running") {
+                return Err(CmdError::new("busy", "ya hay una descarga en curso"));
+            }
+            *slot = Some((
+                DownloadProgress {
+                    id: id.clone(),
+                    done: 0,
+                    total: model.size,
+                    state: "running",
+                    error: None,
+                },
+                cancel.clone(),
+            ));
+        }
+        let dest = state.ai.models_dir.join(model.file);
+        #[allow(unused_mut)]
+        let mut url = model.url.to_string();
+        // Solo en desarrollo/E2E: servir el modelo desde un servidor local.
+        #[cfg(debug_assertions)]
+        if let Ok(base) = std::env::var("TERMX_AI_DOWNLOAD_BASE") {
+            url = url.replace("https://huggingface.co", base.trim_end_matches('/'));
+        }
+        tauri::async_runtime::spawn(async move {
+            let spec = engine::DownloadSpec {
+                url,
+                sha256: model.sha256.into(),
+                size: model.size,
+            };
+            let publish = |p: DownloadProgress| {
+                let state = app.state::<AppState>();
+                if let Ok(mut slot) = state.ai.download.lock()
+                    && let Some((cur, _)) = slot.as_mut()
+                {
+                    *cur = p.clone();
+                }
+                let _ = app.emit("ai-download", p);
+            };
+            let result = engine::download::download(&spec, &dest, &cancel, |done, total| {
+                publish(DownloadProgress {
+                    id: model.id.into(),
+                    done,
+                    total,
+                    state: "running",
+                    error: None,
+                })
+            })
+            .await;
+            let (state, error) = match result {
+                Ok(()) => ("done", None),
+                Err(EngineError::Cancelled) => ("cancelled", None),
+                Err(e) => {
+                    tracing::warn!(error = %e, "descarga de modelo fallida");
+                    ("error", Some(CmdError::from(e)))
+                }
+            };
+            let total = model.size;
+            let done = if state == "done" { total } else { 0 };
+            publish(DownloadProgress {
+                id: model.id.into(),
+                done,
+                total,
+                state,
+                error,
+            });
+        });
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn ai_model_cancel(state: State<'_, AppState>) {
+        if let Ok(slot) = state.ai.download.lock()
+            && let Some((_, cancel)) = slot.as_ref()
+        {
+            cancel.cancel();
+        }
+    }
+
+    /// Borra un modelo descargado (y su descarga a medias). Si es el que está en uso,
+    /// apaga antes la IA para que el motor suelte el archivo.
+    #[tauri::command]
+    pub async fn ai_model_delete(
+        state: State<'_, AppState>,
+        file: String,
+    ) -> Result<EngineInfo, CmdError> {
+        if !engine::valid_model_file(&file) {
+            return Err(CmdError::new("invalid", "nombre de modelo no válido"));
+        }
+        let stem = file.trim_end_matches(".gguf").to_string();
+        if state.ai.controller.is_enabled()
+            && state.ai.settings().provider == ProviderKind::Builtin
+            && state.ai.controller.active_model().as_deref() == Some(stem.as_str())
+        {
+            state.ai.disable(&state.paths.ai()).await?;
+        }
+        let path = state.ai.models_dir.join(&file);
+        blocking(move || {
+            let _ = std::fs::remove_file(engine::download::partial_path(&path));
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        })
+        .await??;
+        Ok(state.ai.engine_info())
+    }
+
+    /// Copia un `.gguf` elegido por el usuario a la carpeta de modelos (redes sin Internet).
+    #[tauri::command]
+    pub async fn ai_model_import(
+        state: State<'_, AppState>,
+        path: String,
+    ) -> Result<EngineInfo, CmdError> {
+        let src = PathBuf::from(&path);
+        let file = src
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !engine::valid_model_file(&file) {
+            return Err(CmdError::new(
+                "aiNotGguf",
+                "el archivo no es un modelo .gguf",
+            ));
+        }
+        let dir = state.ai.models_dir.clone();
+        blocking(move || -> Result<(), CmdError> {
+            use std::io::Read;
+            let mut magic = [0u8; 4];
+            std::fs::File::open(&src)?.read_exact(&mut magic)?;
+            if &magic != b"GGUF" {
+                return Err(CmdError::new(
+                    "aiNotGguf",
+                    "el archivo no es un modelo .gguf",
+                ));
+            }
+            std::fs::create_dir_all(&dir)?;
+            let dest = dir.join(&file);
+            let tmp = engine::download::partial_path(&dest);
+            std::fs::copy(&src, &tmp)?;
+            std::fs::rename(tmp, dest)?;
+            Ok(())
+        })
+        .await??;
+        Ok(state.ai.engine_info())
     }
 
     #[derive(Debug, Serialize)]
@@ -364,7 +701,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         // Primera ejecución: sin archivo, apagada y sin nada en marcha.
-        let st = AiState::load(&path);
+        let st = AiState::load(&path, dir.join("models"));
         let status = st.status();
         assert!(status.available && !status.enabled && !status.starting);
         assert!(status.model.is_none());
@@ -377,8 +714,13 @@ mod tests {
             model: Some("qwen".into()),
             context_lines: 1000,
         };
+        assert_eq!(
+            AiSettings::default().provider,
+            termx_ai::ProviderKind::Builtin,
+            "por defecto, el motor integrado"
+        );
         saved.save(&path).unwrap();
-        let st = AiState::load(&path);
+        let st = AiState::load(&path, dir.join("models"));
         assert_eq!(st.settings(), saved);
         assert!(st.status().starting);
         assert!(
@@ -389,7 +731,7 @@ mod tests {
 
         // Un archivo dañado no enciende nada.
         std::fs::write(&path, b"{no es json").unwrap();
-        assert!(!AiState::load(&path).settings().enabled);
+        assert!(!AiState::load(&path, dir.join("models")).settings().enabled);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -403,6 +745,34 @@ mod disabled {
     }
 
     pub fn restore(_app: &tauri::AppHandle) {}
+    pub fn init_engine(_app: &tauri::AppHandle) {}
+    pub fn shutdown(_app: &tauri::AppHandle) {}
+
+    #[tauri::command]
+    pub fn ai_engine() -> Option<()> {
+        None
+    }
+
+    #[tauri::command]
+    pub fn ai_model_download(id: String) -> Result<(), CmdError> {
+        let _ = id;
+        Err(not_built())
+    }
+
+    #[tauri::command]
+    pub fn ai_model_cancel() {}
+
+    #[tauri::command]
+    pub async fn ai_model_delete(file: String) -> Result<(), CmdError> {
+        let _ = file;
+        Err(not_built())
+    }
+
+    #[tauri::command]
+    pub async fn ai_model_import(path: String) -> Result<(), CmdError> {
+        let _ = path;
+        Err(not_built())
+    }
 
     #[tauri::command]
     pub fn ai_status() -> AiStatus {

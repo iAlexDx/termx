@@ -11,15 +11,18 @@ rust-version.workspace = true
 [dependencies]
 termx-risk = { workspace = true }
 async-trait = { workspace = true }
-reqwest = { workspace = true }
+# native-tls + proxy del sistema solo para descargar modelos (el resto del tráfico es loopback).
+reqwest = { workspace = true, features = ["native-tls", "system-proxy"] }
+sha2 = "0.11"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["process", "fs"] }
 tracing = { workspace = true }
 url = { workspace = true }
 regex = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+sha2 = "0.11"
 termx-testkit = { workspace = true }
