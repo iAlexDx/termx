@@ -12,7 +12,8 @@
 // La versión se cambia aquí (o con TERMX_LLAMA_CPP_TAG) y se prueba en CI con un modelo real.
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync,
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -67,6 +68,30 @@ function walk(dir, out = []) {
 
 const isLib = (name) => /\.(dll|dylib)$/i.test(name) || /\.so(\.\d+)*$/.test(name);
 
+/**
+ * Qué copiar de las bibliotecas: en Linux vienen como cadena de enlaces
+ * (`libx.so` → `libx.so.0` → `libx.so.0.0.N`). Se copia el contenido una sola vez, con el
+ * nombre SONAME (`libx.so.0`) que es el que buscan los ejecutables; el resto, tal cual.
+ */
+function libCopies(libs) {
+  const links = libs.filter((f) => lstatSync(f).isSymbolicLink());
+  const byTarget = new Map();
+  for (const l of links) {
+    const target = realpathSync(l);
+    if (!byTarget.has(target)) byTarget.set(target, []);
+    byTarget.get(target).push(basename(l));
+  }
+  const out = [];
+  for (const f of libs) {
+    if (lstatSync(f).isSymbolicLink()) continue;
+    const names = byTarget.get(realpathSync(f)) ?? [];
+    const soname = names.filter((n) => /\.so\.\d+$/.test(n));
+    if (soname.length) for (const n of soname) out.push([f, n]);
+    else out.push([f, basename(f)]);
+  }
+  return out;
+}
+
 /** Descarga y extrae el paquete de un destino; devuelve { server, libs } (rutas temporales). */
 async function fetchTarget(release, t) {
   const asset = release.assets.find((a) => t.asset.test(a.name));
@@ -105,7 +130,8 @@ writeFileSync(join(engineDir, "LICENSE-llama.cpp.txt"), licenseText);
 if (!isMac) {
   const got = await fetchTarget(release, TARGETS[triple]);
   if (!got) throw new Error(`llama.cpp ${TAG} no publica paquete para ${triple}`);
-  for (const f of [got.server, ...got.libs]) cpSync(f, join(engineDir, basename(f)), { dereference: true });
+  copyFileSync(got.server, join(engineDir, basename(got.server)));
+  for (const [src, name] of libCopies(got.libs)) copyFileSync(src, join(engineDir, name));
   if (process.platform !== "win32") chmodSync(join(engineDir, basename(got.server)), 0o755);
   writeFileSync(join(engineDir, "VERSION.txt"), notice([got.asset]));
   config.bundle.resources[`engine/${plat}/`] = `engine/${plat}/`;
@@ -133,9 +159,9 @@ if (!isMac) {
   // Las .dylib van a Contents/Frameworks: el ejecutable (Contents/MacOS) debe buscarlas allí.
   sh("install_name_tool", ["-add_rpath", "@executable_path/../Frameworks", server]);
   const frameworks = [];
-  for (const lib of got[0].libs) {
-    const name = basename(lib);
-    const all = got.map((g) => g.libs.find((l) => basename(l) === name)).filter(Boolean);
+  const copies = got.map((g) => libCopies(g.libs));
+  for (const [, name] of copies[0]) {
+    const all = copies.map((c) => c.find(([, n]) => n === name)?.[0]).filter(Boolean);
     const dest = join(fwDir, name);
     merge(all, dest);
     frameworks.push(relative(tauriDir, dest).replaceAll("\\", "/"));

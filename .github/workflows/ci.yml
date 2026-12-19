@@ -105,7 +105,7 @@ jobs:
             server=$(ls $src/binaries/llama-server-*)
             cp $src/engine-macos/*.dylib $src/binaries/ 2>/dev/null || true
           else
-            server=$(ls $src/engine/*/llama-server*)
+            server=$(ls $src/engine/*/llama-server $src/engine/*/llama-server.exe 2>/dev/null | head -1)
           fi
           echo "TERMX_REAL_LLAMA_SERVER=$PWD/$server" >> "$GITHUB_ENV"
           "$server" --version

@@ -155,8 +155,7 @@ async fn real_llama_server_when_available() {
     };
     let dir = tmp("real");
     let log = dir.join("engine.log");
-    let mut cfg = EngineConfig::new(server.into(), model.into(), log.clone());
-    cfg.ctx_size = 512;
+    let cfg = EngineConfig::new(server.into(), model.into(), log.clone());
     let ai = AiController::default();
     let info = match ai.enable(builtin(cfg)).await {
         Ok(info) => info,
@@ -168,12 +167,19 @@ async fn real_llama_server_when_available() {
     eprintln!("motor real en {} · modelo {:?}", info.base_url, info.models);
     // Un modelo de juguete no devuelve JSON útil: basta con que el servidor responda y la
     // respuesta se procese sin colgarse. Un error de formato también vale.
+    // Pero un error HTTP del servidor (petición rechazada) sí es un fallo.
     match ai
         .suggest(DeviceContext::default(), CopilotTask::ExplainError)
         .await
     {
-        Ok(_) | Err(AiError::BadResponse(_)) => {}
-        Err(e) => panic!("el chat con el motor real falló: {e}"),
+        Ok(s) => eprintln!("respuesta del motor real: {s:?}"),
+        Err(AiError::BadResponse(m)) if !m.starts_with("HTTP ") => {
+            eprintln!("respuesta sin formato (esperable con un modelo de juguete): {m}")
+        }
+        Err(e) => panic!(
+            "el chat con el motor real falló: {e}\n{}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        ),
     }
     ai.disable().await;
     assert!(port_closed(&info.base_url).await);

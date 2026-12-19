@@ -92,15 +92,22 @@ impl AiAdapter for OpenAiCompatAdapter {
                 { "role": "user", "content": ctx.user_prompt(task) },
             ],
         });
-        let resp: Resp = self
+        let resp = self
             .http
             .post(self.base.join("v1/chat/completions")?)
             .json(&body)
             .send()
-            .await?
-            .error_for_status()?
-            .json()
             .await?;
+        // Un 4xx/5xx de llama-server explica el motivo (p. ej. contexto demasiado largo).
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(AiError::BadResponse(format!(
+                "HTTP {status}: {}",
+                text.chars().take(300).collect::<String>()
+            )));
+        }
+        let resp: Resp = resp.json().await?;
         let content = resp
             .choices
             .into_iter()
