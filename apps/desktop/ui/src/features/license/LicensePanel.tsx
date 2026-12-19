@@ -155,7 +155,7 @@ export function LicensePanel({ status, onStatus, update, onUpdate, onClose }: Pr
           <h3 className="flex items-center gap-2 font-medium text-ink-200"><RefreshCw size={15} aria-hidden />{t("updates.title")}</h3>
           <p className="text-ink-400">{t("updates.current", { version: upd?.currentVersion ?? "…" })}
             {status.buildDate > 0 && ` · ${formatDay(status.buildDate, lang)}`}</p>
-          {upd && !upd.configured && <p className="text-ink-500">{t("updates.notConfigured")}</p>}
+          {upd && !upd.configured && <p className="text-ink-500">{t(upd.notInEdition ? "updates.notInEdition" : "updates.notConfigured")}</p>}
           {upd?.configured && (
             <>
               <label className="flex items-center gap-2 text-ink-300">

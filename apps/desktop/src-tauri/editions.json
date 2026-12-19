@@ -1,0 +1,9 @@
+{
+  "_doc": "Funciones que cada edición de TermX deja fuera. Se lee al compilar (include_str!): cambiar esta lista y recompilar basta, sin tocar código. Nombres válidos: ai, multiExec, scripting, sftp, tunnels, serial, telnet, updater. La edición sale de la feature de Cargo: `lite` = Lite (portable), sin ella = Full. Ver docs/EDITIONS.md.",
+  "full": {
+    "disabled": []
+  },
+  "lite": {
+    "disabled": ["updater"]
+  }
+}

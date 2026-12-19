@@ -69,3 +69,7 @@ jobs:
         run: cargo build -p termx-poc --no-default-features --locked
       - name: App de escritorio sin IA (--no-default-features)
         run: cargo clippy -p termx-desktop --no-default-features --all-targets --locked
+      - name: Edición Lite portable (--features lite)
+        run: |
+          cargo clippy -p termx-desktop --features lite --all-targets --locked
+          cargo test -p termx-desktop --features lite --locked edition

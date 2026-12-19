@@ -6,6 +6,7 @@ import type { Auth, Target } from "../../ipc/session";
 import { useT } from "../../i18n";
 import { shortcutHint } from "../../app/shortcuts";
 import { SerialFields } from "../serial/SerialFields";
+import { hasCap } from "../../ipc/edition";
 
 interface Props {
   /** Sesiones guardadas: las SSH se ofrecen como bastión. */
@@ -76,7 +77,8 @@ export function ConnectForm({ nodes, onConnect }: Props) {
         </div>
       </div>
       <div role="radiogroup" aria-label={t("quick.protocol")} className="flex gap-1 rounded-lg bg-ink-950/70 p-1 text-sm ring-1 ring-inset ring-ink-800">
-        {PROTOCOLS.map((p) => (
+        {/* Telnet y serie pueden quedar fuera de la edición (editions.json). */}
+        {PROTOCOLS.filter((p) => p === "ssh" || hasCap(p)).map((p) => (
           <button key={p} type="button" role="radio" aria-checked={protocol === p} onClick={() => pick(p)}
             className={`flex-1 rounded-md py-1.5 font-medium transition-colors ${protocol === p ? "bg-ink-700/80 text-ink-50 shadow-sm ring-1 ring-inset ring-white/5" : "text-ink-400 hover:text-ink-200"}`}>
             {t(`protocols.${p}`)}
