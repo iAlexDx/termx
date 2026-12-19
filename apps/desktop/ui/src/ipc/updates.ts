@@ -3,6 +3,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface UpdateStatus {
   configured: boolean;
+  /** La edición (Lite portable) no tiene actualizaciones automáticas. */
+  notInEdition: boolean;
   currentVersion: string;
   checkOnStart: boolean;
   endpoint: string;

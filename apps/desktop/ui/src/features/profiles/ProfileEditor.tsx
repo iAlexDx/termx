@@ -6,6 +6,7 @@ import {
   type AuthSetting, type ProfileNode, type Protocol, type SerialSettings, type Settings, type TunnelSpec,
 } from "../../ipc/profiles";
 import { tunnelText } from "../../ipc/tunnels";
+import { hasCap } from "../../ipc/edition";
 import { SerialFields } from "../serial/SerialFields";
 import { EMPTY_TUNNEL, TunnelRow } from "../tunnels/TunnelRow";
 import { vaultList, vaultStatus, type CredentialMeta } from "../../ipc/vault";
@@ -155,8 +156,8 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
             <select className={`${field} w-full`} value={protocol} onChange={(e) => setProtocol(e.target.value as Protocol | "")}>
               <option value="">{t("editor.inherit", { value: inh("protocol", (v) => t(`protocols.${v}`), t("protocols.ssh")) })}</option>
               <option value="ssh">{t("protocols.ssh")}</option>
-              <option value="telnet">{t("protocols.telnet")}</option>
-              <option value="serial">{t("protocols.serial")}</option>
+              {(hasCap("telnet") || protocol === "telnet") && <option value="telnet">{t("protocols.telnet")}</option>}
+              {(hasCap("serial") || protocol === "serial") && <option value="serial">{t("protocols.serial")}</option>}
             </select>
           </Label>
           <Label text={t("editor.jump")} hint={isSerial ? undefined : t("editor.jumpHint")}>
@@ -256,7 +257,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
             {t("editor.force")}
           </label>
         )}
-        {effProtocol === "ssh" && (
+        {effProtocol === "ssh" && hasCap("tunnels") && (
           <div className="space-y-2">
             <div className="flex items-center gap-3 text-sm">
               <span className="text-ink-400">{t("editor.tunnels")}</span>

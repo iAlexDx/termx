@@ -7,11 +7,13 @@ const [dir, repo, tag] = process.argv.slice(2);
 const files = [];
 const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); statSync(p).isDirectory() ? walk(p) : files.push(p); } };
 walk(dir);
+// La edición Lite portable no se actualiza sola: sus archivos (TermX-Lite_*) no entran.
+const updaterFiles = files.filter((f) => !/lite/i.test(basename(f)));
 
 const url = (f) => `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(basename(f))}`;
 const platforms = {};
 const add = (keys, re) => {
-  const pkg = files.find((f) => re.test(f));
+  const pkg = updaterFiles.find((f) => re.test(f));
   if (!pkg) throw new Error(`falta el paquete para ${keys.join(", ")}`);
   const signature = readFileSync(`${pkg}.sig`, "utf8").trim();
   for (const k of keys) platforms[k] = { signature, url: url(pkg) };

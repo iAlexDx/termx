@@ -51,6 +51,7 @@ const KNOWN: Record<string, MessageKey> = {
   scriptName: "errors.scriptName",
   scriptTooBig: "errors.scriptTooBig",
   updaterNotConfigured: "errors.updaterNotConfigured",
+  notInEdition: "errors.notInEdition",
   updater: "errors.updater",
   notAnExport: "errors.notAnExport",
 };

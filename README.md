@@ -26,7 +26,8 @@ Fase 5: licencias Free/Pro/Enterprise verificadas sin conexión (Multi-Exec, scr
 son Pro), scripts Lua y Python contra la pestaña (`termx.cmd("show version")` pasa la paginación),
 exportación portable de la bóveda y actualizaciones firmadas. Los instaladores salen de Actions →
 **Instaladores y publicación** (ensayo en cada push a main; firmados al etiquetar `vX.Y.Z`, ver
-[docs/RELEASE.md](docs/RELEASE.md)). Licencia Pro de desarrollo para probar:
+[docs/RELEASE.md](docs/RELEASE.md)). Edición **Lite portable** sin instalación (datos en `TermX-data/` junto al
+ejecutable; qué funciones incluye se configura en `editions.json`): [docs/EDITIONS.md](docs/EDITIONS.md). Licencia Pro de desarrollo para probar:
 `cargo run -p termx-license-tool -- issue --dev --licensee "Mi laboratorio" --tier pro`.
 
 ## Prueba de concepto

@@ -30,6 +30,7 @@ import { allows, licenseStatus, type LicenseStatus } from "../ipc/license";
 import { updateCheck, updateStatus, type UpdateInfo } from "../ipc/updates";
 import { LicensePanel, TIER_STYLE } from "../features/license/LicensePanel";
 import { ScriptsPanel } from "../features/scripts/ScriptsPanel";
+import { edition, hasCap, type Capability } from "../ipc/edition";
 import { ArrowLeftRight, FileCode2, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { ThemeMenu } from "../features/theme/ThemeMenu";
@@ -112,6 +113,12 @@ export function App() {
   const [scriptsOpen, setScriptsOpen] = useState(false);
   /** Actualización encontrada (al arrancar o a mano) y aún no instalada. */
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+
+  // Portable pedido pero la carpeta no admite escritura: se avisa una vez al arrancar.
+  useEffect(() => {
+    const e = edition();
+    if (e?.portableError) setNotice(tr("edition.portableFailed", { dir: e.dir }));
+  }, []);
 
   // Un aviso ya mostrado quedaría en el idioma anterior.
   useEffect(() => setNotice(null), [lang]);
@@ -244,7 +251,7 @@ export function App() {
       case "closePane": if (activeTab && focusedPane) closePane(activeTab.key, focusedPane.key); break;
       case "splitRight": split("row"); break;
       case "splitDown": split("col"); break;
-      case "multiExec": setMultiOpen((o) => !o); break;
+      case "multiExec": if (hasCap("multiExec")) setMultiOpen((o) => !o); break;
       case "copilot": toggleCopilot(); break;
       case "reconnect":
         if (activeTab && focusedPane) updatePane(activeTab.key, focusedPane.key, { epoch: focusedPane.epoch + 1, closed: undefined });
@@ -275,7 +282,11 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const actions: PaletteAction[] = [
+  // Acciones de la paleta que dependen de una función que la edición puede dejar fuera.
+  const ACTION_CAP: Record<string, Capability> = {
+    sftp: "sftp", tunnels: "tunnels", multiExec: "multiExec", aiSettings: "ai", scripts: "scripting",
+  };
+  const allActions: PaletteAction[] = [
     { id: "quick", label: tr("actions.quick"), hint: shortcutHint("newTab"), run: () => setActive(null) },
     { id: "newSession", label: tr("actions.newSaved"), run: () => setEditing({ mode: "new", kind: "session", parent: null }) },
     { id: "newFolder", label: tr("actions.newFolder"), run: () => setEditing({ mode: "new", kind: "folder", parent: null }) },
@@ -310,6 +321,7 @@ export function App() {
     ...(Object.keys(LANGUAGES) as Lang[]).filter((l) => l !== lang).map((l) => (
       { id: `lang-${l}`, label: tr("actions.language", { name: LANGUAGES[l] }), run: () => setLang(l) })),
   ];
+  const actions = allActions.filter((a) => !ACTION_CAP[a.id] || hasCap(ACTION_CAP[a.id]));
 
   const tabTitle = (t: Tab) => {
     const p = t.panes.find((x) => x.key === t.focus) ?? t.panes[0];
@@ -328,6 +340,13 @@ export function App() {
           <div className="flex items-center gap-2.5 px-4 pb-3 pt-4">
             <Logo size={26} />
             <span className="text-[15px] font-semibold tracking-tight text-ink-50">TermX</span>
+            {edition()?.edition === "lite" && (
+              <span data-testid="edition-badge" className="rounded bg-brand-500/15 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-brand-300">Lite</span>
+            )}
+            {edition()?.portable && (
+              <span data-testid="portable-badge" title={tr("edition.portableTitle", { dir: edition()!.dir })}
+                className="rounded border border-ink-700 px-1.5 py-px text-[10px] font-medium text-ink-400">{tr("edition.portable")}</span>
+            )}
           </div>
           <div className="px-3 pb-2">
             <button onClick={() => setPalette(true)} title={tr("app.searchHint")}
@@ -433,8 +452,10 @@ export function App() {
             <span className="truncate text-ink-500" data-testid="status">{notice ?? paneStatus(focusedPane)}</span>
             <span className="flex shrink-0 items-center gap-0.5">
               {notice && <button onClick={() => setNotice(null)} className={statusBtn(false)}><X size={13} aria-hidden /></button>}
-              <button onClick={() => setMultiOpen((o) => !o)} title={`${tr("actions.multiExec")} (${shortcutHint("multiExec")})`}
-                aria-pressed={multiOpen} className={statusBtn(multiOpen)}><Layers size={13} aria-hidden />{tr("multiexec.title")}</button>
+              {hasCap("multiExec") && (
+                <button onClick={() => setMultiOpen((o) => !o)} title={`${tr("actions.multiExec")} (${shortcutHint("multiExec")})`}
+                  aria-pressed={multiOpen} className={statusBtn(multiOpen)}><Layers size={13} aria-hidden />{tr("multiexec.title")}</button>
+              )}
               {ai?.available && (
                 <button onClick={toggleCopilot} data-testid="ai-toggle" aria-pressed={copilotOpen}
                   title={ai.enabled ? `${tr("actions.copilot")} (${shortcutHint("copilot")})` : tr("actions.aiSettings")}
@@ -444,14 +465,20 @@ export function App() {
                   {tr("ai.short")}
                 </button>
               )}
-              <button onClick={() => setScriptsOpen((o) => !o)} title={tr("actions.scripts")} aria-pressed={scriptsOpen}
-                data-testid="scripts-toggle" className={statusBtn(scriptsOpen)}><FileCode2 size={13} aria-hidden />{tr("scripts.short")}</button>
+              {hasCap("scripting") && (
+                <button onClick={() => setScriptsOpen((o) => !o)} title={tr("actions.scripts")} aria-pressed={scriptsOpen}
+                  data-testid="scripts-toggle" className={statusBtn(scriptsOpen)}><FileCode2 size={13} aria-hidden />{tr("scripts.short")}</button>
+              )}
               <button onClick={() => setHighlightOpen(true)} title={tr("actions.highlight")}
                 className={statusBtn(false)}><Highlighter size={13} aria-hidden />{tr("highlight.short")}</button>
-              <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
-                className={statusBtn(false)}><ArrowLeftRight size={13} aria-hidden />{tr("tunnels.title")}</button>
-              <button onClick={() => setSftpOpen((o) => !o)} title={tr("actions.sftp")} aria-pressed={sftpOpen}
-                className={statusBtn(sftpOpen)}><FolderOpen size={13} aria-hidden />{tr("sftp.title")}</button>
+              {hasCap("tunnels") && (
+                <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
+                  className={statusBtn(false)}><ArrowLeftRight size={13} aria-hidden />{tr("tunnels.title")}</button>
+              )}
+              {hasCap("sftp") && (
+                <button onClick={() => setSftpOpen((o) => !o)} title={tr("actions.sftp")} aria-pressed={sftpOpen}
+                  className={statusBtn(sftpOpen)}><FolderOpen size={13} aria-hidden />{tr("sftp.title")}</button>
+              )}
               <button onClick={() => setThemeMenu((o) => !o)} title={tr("theme.title")} aria-pressed={themeMenu}
                 data-testid="theme-toggle" className={statusBtn(themeMenu)}>
                 <Palette size={13} aria-hidden />{tr(`theme.${theme}`)}
