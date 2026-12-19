@@ -66,7 +66,10 @@ function walk(dir, out = []) {
   return out;
 }
 
-const isLib = (name) => /\.(dll|dylib)$/i.test(name) || /\.so(\.\d+)*$/.test(name);
+// Las bibliotecas propias de otras herramientas de llama.cpp (llama-cli-impl, llama-bench-impl…)
+// no hacen falta: solo llama-server.
+const isLib = (name) =>
+  (/\.(dll|dylib)$/i.test(name) || /\.so(\.\d+)*$/.test(name)) && !/^(lib)?llama-(?!server-).*-impl\./.test(name);
 
 /**
  * Qué copiar de las bibliotecas: en Linux vienen como cadena de enlaces
