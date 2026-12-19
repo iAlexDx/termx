@@ -74,21 +74,22 @@ const isLib = (name) => /\.(dll|dylib)$/i.test(name) || /\.so(\.\d+)*$/.test(nam
  * nombre SONAME (`libx.so.0`) que es el que buscan los ejecutables; el resto, tal cual.
  */
 function libCopies(libs) {
-  const links = libs.filter((f) => lstatSync(f).isSymbolicLink());
-  const byTarget = new Map();
-  for (const l of links) {
-    const target = realpathSync(l);
-    if (!byTarget.has(target)) byTarget.set(target, []);
-    byTarget.get(target).push(basename(l));
+  // Agrupa por archivo real (el destino puede estar fuera de la carpeta de llama-server).
+  const groups = new Map();
+  for (const f of libs) {
+    const real = realpathSync(f);
+    if (!groups.has(real)) groups.set(real, new Set([basename(real)]));
+    groups.get(real).add(basename(f));
   }
   const out = [];
-  for (const f of libs) {
-    if (lstatSync(f).isSymbolicLink()) continue;
-    const names = byTarget.get(realpathSync(f)) ?? [];
-    const soname = names.filter((n) => /\.so\.\d+$/.test(n));
-    if (soname.length) for (const n of soname) out.push([f, n]);
-    else out.push([f, basename(f)]);
+  for (const [real, names] of groups) {
+    const all = [...names];
+    // libx.so.0 (Linux) o libx.0.dylib (macOS): una sola cifra de versión.
+    const soname = all.filter((n) => /^[^.]+\.so\.\d+$/.test(n) || /^[^.]+\.\d+\.dylib$/.test(n));
+    const local = all.filter((n) => libs.some((f) => basename(f) === n));
+    for (const n of soname.length ? soname : local) out.push([real, n]);
   }
+  console.log(`  bibliotecas: ${out.map(([, n]) => n).join(", ")}`);
   return out;
 }
 
