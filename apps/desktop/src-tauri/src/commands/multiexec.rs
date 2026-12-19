@@ -47,6 +47,7 @@ pub async fn multi_exec_send(
     data: String,
 ) -> Result<Vec<SendResult>, CmdError> {
     // Multi-Exec es Pro (incluido el teclado espejo, que también pasa por aquí).
+    crate::edition::require(crate::edition::Capability::MultiExec)?;
     state.require(termx_license::Feature::MultiExec)?;
     let sessions = state.get_many(&ids);
     let bytes = bytes::Bytes::from(data.into_bytes());

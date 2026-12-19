@@ -69,6 +69,10 @@ jobs:
         run: cargo build -p termx-poc --no-default-features --locked
       - name: App de escritorio sin IA (--no-default-features)
         run: cargo clippy -p termx-desktop --no-default-features --all-targets --locked
+      # Solo clippy: los tests de edición ya validan editions.json para Full y Lite, y enlazar
+      # otro binario de pruebas llena el disco del runner de Linux (ld: Bus error).
+      - name: Edición Lite portable (--features lite)
+        run: cargo clippy -p termx-desktop --features lite --all-targets --locked
 
   # El motor de IA integrado de verdad: llama-server de la versión fijada en
   # apps/desktop/scripts/fetch-engine.mjs + un modelo GGUF diminuto (stories260K, ~1 MB).

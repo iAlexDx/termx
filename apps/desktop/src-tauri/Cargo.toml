@@ -16,6 +16,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # no entra en el binario y Ajustes → IA dice "no disponible".
 default = ["ai"]
 ai = ["dep:termx-ai"]
+# Edición Lite: portable y con el recorte de `editions.json`. Se compila con
+# `pnpm tauri build --features lite --config src-tauri/tauri.lite.json` (ver docs/EDITIONS.md).
+lite = ["portable"]
+# Datos junto al ejecutable (`TermX-data/`) en lugar del directorio del SO.
+portable = []
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }

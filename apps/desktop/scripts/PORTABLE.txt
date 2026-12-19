@@ -1,0 +1,24 @@
+TermX Lite (portable)
+=====================
+
+ES
+- No necesita instalación: ejecuta "TermX Lite" desde esta carpeta (o desde un USB).
+- Tus datos (bóveda cifrada, sesiones, known_hosts, licencia, scripts y registros) se
+  guardan en la carpeta "TermX-data", junto al ejecutable. Llévate las dos cosas juntas.
+- No se actualiza sola: descarga la versión nueva y reemplaza el ejecutable; "TermX-data"
+  se conserva.
+- Si la carpeta no admite escritura, TermX usa el directorio de datos del sistema y lo avisa.
+- Windows: necesita WebView2 (incluido en Windows 10/11 actualizados).
+- macOS: si avisa de que no se puede abrir, saca "TermX Lite.app" del zip a una carpeta
+  tuya (no la ejecutes desde Descargas en cuarentena) y ábrela con clic derecho → Abrir.
+
+EN
+- No installation needed: run "TermX Lite" from this folder (or from a USB drive).
+- Your data (encrypted vault, sessions, known_hosts, license, scripts and logs) is stored in
+  the "TermX-data" folder next to the executable. Keep both together.
+- It does not update itself: download the new version and replace the executable;
+  "TermX-data" is kept.
+- If the folder is not writable, TermX uses the system data folder and tells you.
+- Windows: requires WebView2 (included in up-to-date Windows 10/11).
+- macOS: if it says it cannot be opened, move "TermX Lite.app" out of the zip into a folder
+  of yours and open it with right click → Open.

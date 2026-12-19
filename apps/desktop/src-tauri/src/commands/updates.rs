@@ -82,8 +82,10 @@ fn endpoint() -> String {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
-    /// Esta compilación tiene llave del actualizador.
+    /// Esta compilación tiene llave del actualizador y su edición incluye actualizaciones.
     pub configured: bool,
+    /// La edición (p. ej. Lite portable) no tiene actualizaciones automáticas.
+    pub not_in_edition: bool,
     pub current_version: String,
     pub check_on_start: bool,
     pub endpoint: String,
@@ -120,7 +122,8 @@ fn updater_err(e: tauri_plugin_updater::Error) -> CmdError {
 #[tauri::command]
 pub fn update_status(app: AppHandle, state: State<'_, AppState>) -> UpdateStatus {
     UpdateStatus {
-        configured: pubkey().is_some(),
+        configured: pubkey().is_some() && crate::edition::has(crate::edition::Capability::Updater),
+        not_in_edition: !crate::edition::has(crate::edition::Capability::Updater),
         current_version: app.package_info().version.to_string(),
         check_on_start: state
             .updates
@@ -151,6 +154,7 @@ pub async fn update_check(
     app: AppHandle,
     pending: State<'_, Pending>,
 ) -> Result<Option<UpdateInfo>, CmdError> {
+    crate::edition::require(crate::edition::Capability::Updater)?;
     let key = pubkey().ok_or_else(not_configured)?;
     let url = endpoint()
         .parse()
@@ -199,6 +203,7 @@ pub async fn update_install(
         .map_err(|_| CmdError::internal("lock"))?
         .take()
         .ok_or_else(|| CmdError::new("updater", "no hay ninguna actualización pendiente"))?;
+    crate::edition::require(crate::edition::Capability::Updater)?;
     let mut downloaded = 0u64;
     let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let progress = on_event.clone();

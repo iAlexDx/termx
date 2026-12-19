@@ -9,6 +9,8 @@ name: Instaladores y publicación
 # * Push a main, PR que toque el empaquetado o ejecución manual → ENSAYO: el mismo camino con
 #   firmas de prueba (ad-hoc en macOS, certificado autofirmado en Windows, llave efímera del
 #   actualizador) y comprobación de cada firma. Los instaladores quedan como artefactos 14 días.
+# * Cada plataforma se compila en dos ediciones: `full` (instaladores + actualizador) y `lite`
+#   (portable, sin instalación: .exe en zip, AppImage, .app en zip). Ver docs/EDITIONS.md.
 #
 # Secretos y variables: docs/RELEASE.md.
 on:
@@ -19,6 +21,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/src-tauri/tauri.lite.json
+      - apps/desktop/src-tauri/editions.json
       - apps/desktop/scripts/**
   workflow_dispatch:
 
@@ -35,20 +39,22 @@ env:
 
 jobs:
   bundle:
-    name: Instalador · ${{ matrix.name }}
+    name: ${{ matrix.edition == 'lite' && 'Lite portable' || 'Instalador' }} · ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
+        platform: [Linux, Windows, macOS]
+        edition: [full, lite]
         include:
-          - name: Linux
+          - platform: Linux
             os: ubuntu-22.04
             args: ""
             engine: x86_64-unknown-linux-gnu
-          - name: Windows
+          - platform: Windows
             os: windows-latest
             args: ""
             engine: x86_64-pc-windows-msvc
-          - name: macOS
+          - platform: macOS
             os: macos-latest
             # Publicación: binario universal (Apple Silicon + Intel). Ensayo: solo arm64.
             args: ${{ startsWith(github.ref, 'refs/tags/v') && '--target universal-apple-darwin' || '' }}
@@ -92,7 +98,7 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: bundle
+          key: bundle-${{ matrix.edition }}
 
       - uses: pnpm/action-setup@v6
         with:
@@ -122,7 +128,7 @@ jobs:
           echo '{}' > "$RUNNER_TEMP/tauri.override.json"
 
       - name: Llave del actualizador (publicación)
-        if: env.RELEASE == 'true'
+        if: env.RELEASE == 'true' && matrix.edition == 'full'
         shell: bash
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -132,7 +138,7 @@ jobs:
           echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
 
       - name: Llave EFÍMERA del actualizador (ensayo)
-        if: env.RELEASE != 'true'
+        if: env.RELEASE != 'true' && matrix.edition == 'full'
         shell: bash
         working-directory: apps/desktop
         run: |
@@ -196,6 +202,9 @@ jobs:
               -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
             $ts = ''
           }
+          # Lite (--no-bundle): Tauri no firma el .exe suelto; lo firma el paso de empaquetado.
+          "SIGN_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          "SIGN_TIMESTAMP=$ts" >> $env:GITHUB_ENV
           $win = @{ certificateThumbprint = $cert.Thumbprint; digestAlgorithm = 'sha256' }
           if ($ts) { $win.timestampUrl = $ts }
           @{ bundle = @{ windows = $win } } | ConvertTo-Json -Depth 5 |
@@ -204,7 +213,9 @@ jobs:
       # ── Motor de IA integrado ──────────────────────────────────────────────────────────
       # llama-server (llama.cpp, MIT) de la versión fijada en fetch-engine.mjs. En macOS va
       # como ejecutable auxiliar + frameworks, para que Tauri lo firme y notarice con la app.
+      # La edición Lite portable no lleva IA (ver docs/IA-INTEGRADA.md).
       - name: Motor de IA integrado (llama.cpp)
+        if: matrix.edition == 'full'
         working-directory: apps/desktop
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -212,6 +223,7 @@ jobs:
 
       # ── Compilación ────────────────────────────────────────────────────────────────────
       - name: tauri build
+        if: matrix.edition == 'full'
         working-directory: apps/desktop
         shell: bash
         run: |
@@ -223,12 +235,65 @@ jobs:
             --config "$RUNNER_TEMP/tauri.engine.json" \
             --config "$RUNNER_TEMP/tauri.override.json"
 
+      - name: tauri build (Lite portable)
+        if: matrix.edition == 'lite'
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          # Linux: AppImage (un archivo, sin instalar). macOS: solo el .app. Windows: el .exe suelto.
+          case "$RUNNER_OS" in
+            Linux) bundles="--bundles appimage" ;;
+            macOS) bundles="--bundles app" ;;
+            Windows) bundles="--no-bundle" ;;
+          esac
+          pnpm tauri build ${{ matrix.args }} $bundles --features lite \
+            --config src-tauri/tauri.lite.json \
+            --config "$RUNNER_TEMP/tauri.override.json"
+
+      - name: Firmar el .exe portable (Windows)
+        if: matrix.edition == 'lite' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # mainBinaryName de tauri.lite.json.
+          $exe = Get-ChildItem target/release -File |
+            Where-Object { $_.Name -eq 'TermX Lite.exe' } | Select-Object -First 1
+          if (-not $exe) { Write-Error 'no se encontró el .exe de TermX Lite'; exit 1 }
+          $exe = $exe.FullName
+          $cert = Get-Item "Cert:\CurrentUser\My\$env:SIGN_THUMBPRINT"
+          $params = @{ FilePath = $exe; Certificate = $cert; HashAlgorithm = 'SHA256' }
+          if ($env:SIGN_TIMESTAMP) { $params.TimestampServer = $env:SIGN_TIMESTAMP }
+          $sig = Set-AuthenticodeSignature @params
+          "Firma: $($sig.Status) $($sig.StatusMessage)"
+          if (-not $sig.SignerCertificate) { exit 1 }
+
+      - name: Empaquetar Lite portable
+        if: matrix.edition == 'lite'
+        shell: bash
+        run: node apps/desktop/scripts/package-portable.mjs "$RUNNER_OS" dist-portable
+
       # ── Comprobaciones ─────────────────────────────────────────────────────────────────
       - name: Comprobar firmas
+        if: matrix.edition == 'full'
         shell: bash
         run: node apps/desktop/scripts/verify-bundle.mjs "$RUNNER_OS" "$RELEASE"
 
+      - name: Comprobar firmas (Lite portable)
+        if: matrix.edition == 'lite'
+        shell: bash
+        run: node apps/desktop/scripts/verify-portable.mjs "$RUNNER_OS" "$RELEASE" dist-portable
+
       - uses: actions/upload-artifact@v7
+        if: matrix.edition == 'lite'
+        with:
+          name: termx-lite-${{ runner.os }}
+          path: |
+            dist-portable/*.zip
+            dist-portable/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.edition == 'full'
         with:
           name: termx-${{ runner.os }}
           path: |
@@ -265,7 +330,7 @@ jobs:
         run: |
           node apps/desktop/scripts/latest-json.mjs dist "$REPO" "$TAG" > dist/latest.json
           cat dist/latest.json
-          (cd dist && find . -type f ! -name latest.json ! -name '*.sig' -exec sha256sum {} + | sed 's#  \./[^/]*/.*/#  #' > SHA256SUMS)
+          (cd dist && find . -type f ! -name latest.json ! -name '*.sig' -exec sha256sum {} + | sed 's#  \./.*/#  #' > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Crear el borrador y subir los archivos
         env:
@@ -274,5 +339,5 @@ jobs:
         run: |
           files=$(find dist -type f)
           gh release create "$TAG" --draft --verify-tag --title "TermX ${TAG#v}" \
-            --notes "Instaladores firmados de TermX ${TAG#v}. Revisa las notas y publica el borrador: al publicarlo, latest.json activa la actualización automática." \
+            --notes "Instaladores firmados de TermX ${TAG#v} y edición Lite portable (TermX-Lite_*: sin instalación, se actualiza descargando la nueva). Revisa las notas y publica el borrador: al publicarlo, latest.json activa la actualización automática." \
             $files

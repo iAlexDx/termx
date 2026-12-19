@@ -390,7 +390,10 @@ mod enabled {
 
     #[tauri::command]
     pub fn ai_status(state: State<'_, AppState>) -> AiStatus {
-        state.ai.status()
+        let mut status = state.ai.status();
+        // Fuera de la edición: la UI no muestra el copiloto.
+        status.available &= crate::edition::has(crate::edition::Capability::Ai);
+        status
     }
 
     /// Sondea Ollama, LM Studio y llama.cpp en sus puertos por defecto (solo loopback).
@@ -405,6 +408,7 @@ mod enabled {
         state: State<'_, AppState>,
         settings: AiSettings,
     ) -> Result<AiStatus, CmdError> {
+        crate::edition::require(crate::edition::Capability::Ai)?;
         state.require(termx_license::Feature::AiCopilot)?;
         state.ai.enable(&state.paths.ai(), settings).await?;
         Ok(state.ai.status())
@@ -429,6 +433,7 @@ mod enabled {
         state: State<'_, AppState>,
         id: String,
     ) -> Result<(), CmdError> {
+        crate::edition::require(crate::edition::Capability::Ai)?;
         state.require(termx_license::Feature::AiCopilot)?;
         let model = engine::catalog::find(&id)
             .ok_or_else(|| CmdError::new("invalid", "modelo desconocido"))?;
@@ -628,6 +633,7 @@ mod enabled {
         task: CopilotTask,
         lang: Language,
     ) -> Result<CopilotAnswer, CmdError> {
+        crate::edition::require(crate::edition::Capability::Ai)?;
         state.require(termx_license::Feature::AiCopilot)?;
         let ai = &state.ai.controller;
         if !ai.is_enabled() {

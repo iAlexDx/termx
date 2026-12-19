@@ -2,6 +2,7 @@
 //! (`termx-session`, `termx-ssh`, `termx-sftp`, `termx-vault`, `termx-profiles`…) y se prueba sin ventana.
 
 mod commands;
+mod edition;
 mod state;
 
 use tauri::Manager;
@@ -20,17 +21,31 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(commands::updates::Pending::default())
         .setup(|app| {
-            let dir = match std::env::var_os("TERMX_DATA_DIR") {
-                Some(dir) => std::path::PathBuf::from(dir),
-                None => app.path().app_data_dir()?,
-            };
+            let location = edition::data_location(
+                std::env::var_os("TERMX_DATA_DIR").map(Into::into),
+                std::env::current_exe().ok(),
+                std::env::var_os("APPIMAGE").map(Into::into),
+                || app.path().app_data_dir().ok(),
+            )?;
+            let dir = location.dir.clone();
             std::fs::create_dir_all(&dir)?;
+            // La ventana se crea aquí (`create: false` en tauri.conf.json) para que, en modo
+            // portable, los datos del webview (WebView2/WebKitGTK) también queden en la carpeta.
+            for config in &app.config().app.windows {
+                let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?;
+                if location.portable {
+                    window = window.data_directory(dir.join("webview"));
+                }
+                window.build()?;
+            }
+            app.manage(location);
             app.manage(state::AppState::new(&dir));
             commands::ai::init_engine(app.handle());
             commands::ai::restore(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            edition::app_edition,
             commands::session::open_session,
             commands::session::write_session,
             commands::session::resize_session,

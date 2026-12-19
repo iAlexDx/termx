@@ -122,6 +122,7 @@ pub fn script_save(
     name: String,
     content: String,
 ) -> Result<Vec<ScriptFile>, CmdError> {
+    crate::edition::require(crate::edition::Capability::Scripting)?;
     check_name(&name)?;
     if content.len() as u64 > MAX_SCRIPT {
         return Err(CmdError::new("scriptTooBig", "script demasiado grande"));
@@ -156,6 +157,7 @@ pub async fn script_run(
     source: String,
     on_event: Channel<ScriptEvent>,
 ) -> Result<u32, CmdError> {
+    crate::edition::require(crate::edition::Capability::Scripting)?;
     state.require(Feature::Scripting)?;
     let s = session(&state, id)?;
     let host = Arc::new(Host {

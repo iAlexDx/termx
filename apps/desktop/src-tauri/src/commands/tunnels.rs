@@ -118,6 +118,13 @@ pub async fn open_profile_tunnels(
     if let Some(conn) = live.ssh() {
         for t in specs {
             let spec = to_forward(&t);
+            if let Err(error) = crate::edition::require(crate::edition::Capability::Tunnels) {
+                errors.push(TunnelError {
+                    tunnel: spec.describe(),
+                    error,
+                });
+                continue;
+            }
             match conn.forward(spec.clone()).await {
                 Ok(f) => {
                     live.add_tunnel(f, true);
@@ -153,6 +160,7 @@ pub async fn tunnel_add(
     id: SessionId,
     spec: TunnelSpec,
 ) -> Result<Vec<TunnelInfo>, CmdError> {
+    crate::edition::require(crate::edition::Capability::Tunnels)?;
     spec.validate()?;
     let live = session(&state, id)?;
     let conn = require_ssh(&live)?;

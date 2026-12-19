@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TermX Lite",
+  "mainBinaryName": "TermX Lite",
+  "identifier": "com.termx.lite",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "TermX Lite",
+        "width": 1200,
+        "height": 760,
+        "minWidth": 640,
+        "minHeight": 400
+      }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}

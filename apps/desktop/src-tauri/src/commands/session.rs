@@ -508,6 +508,15 @@ pub async fn open_session(
         opts,
         tunnels,
     } = request.plan(&state)?;
+    match &target {
+        termx_session::Target::Telnet { .. } => {
+            crate::edition::require(crate::edition::Capability::Telnet)?
+        }
+        termx_session::Target::Serial(_) => {
+            crate::edition::require(crate::edition::Capability::Serial)?
+        }
+        _ => {}
+    }
     // known_hosts propio + diálogo en la UI (TOFU), en el destino y en cada bastión.
     // Nunca se acepta una llave a ciegas.
     let policy = HostKeyPolicy::Verify(Arc::new(TofuVerifier::new(
