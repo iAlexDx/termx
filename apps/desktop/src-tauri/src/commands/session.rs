@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, State};
 use termx_profiles::{AuthSetting, ProfileStore, Protocol, Resolved, SerialSettings, TunnelSpec};
-use termx_session::{LogOptions, SessionEvent, SessionOptions, SessionSink};
+use termx_session::{LogConfig, NameVars, SessionEvent, SessionOptions, SessionSink};
+
+use super::logging;
 use termx_ssh::known_hosts::TofuVerifier;
 use termx_ssh::{HostKeyPolicy, SshAuth, SshConfig};
 use termx_telnet::{Login, TelnetConfig};
@@ -277,17 +279,14 @@ fn profile_plan(
     vault: Option<&Vault>,
     username: Option<String>,
     password: Option<String>,
-    default_log_dir: PathBuf,
+    (global_log, default_log_dir): (&LogConfig, PathBuf),
     opts: SessionOptions,
 ) -> Result<Plan, CmdError> {
-    let log = r.logging.then(|| {
-        let dir = r
-            .log_dir
-            .as_deref()
-            .map(expand_home)
-            .unwrap_or(default_log_dir);
-        LogOptions::in_dir(&dir, &r.name, true)
-    });
+    let log = logging::log_options(
+        &logging::effective(global_log, &r),
+        &logging::profile_vars(&r),
+        &default_log_dir,
+    )?;
     let opts = SessionOptions {
         manual_hint: r.device,
         log,
@@ -336,7 +335,8 @@ struct Quick {
     user: String,
     auth: Option<AuthRequest>,
     legacy: bool,
-    log_dir: Option<PathBuf>,
+    /// Ajuste global de logs y carpeta de TermX, si se pidió log.
+    log: Option<(LogConfig, PathBuf)>,
     jumps: Vec<SshConfig>,
     serial: Option<SerialSettings>,
 }
@@ -351,7 +351,28 @@ fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
         _ if q.user.is_empty() => q.host.clone(),
         _ => format!("{}@{}", q.user, q.host),
     };
-    let log = q.log_dir.map(|dir| LogOptions::in_dir(&dir, &label, true));
+    let log = match &q.log {
+        Some((cfg, default_dir)) => {
+            let vars = NameVars {
+                session: label.clone(),
+                host: if q.protocol == Protocol::Serial {
+                    label.clone()
+                } else {
+                    q.host.clone()
+                },
+                user: q.user.clone(),
+                port: (q.protocol != Protocol::Serial && q.port != 0).then_some(q.port),
+                protocol: q.protocol.as_str().into(),
+                folders: Vec::new(),
+            };
+            let cfg = LogConfig {
+                enabled: true,
+                ..cfg.clone()
+            };
+            logging::log_options(&cfg, &vars, default_dir)?
+        }
+        None => None,
+    };
     let opts = SessionOptions { log, ..opts };
     let needs_host = || {
         if q.host.is_empty() {
@@ -418,6 +439,7 @@ impl ConnectRequest {
             highlight: Some(state.highlight_rules.subscribe()),
             ..base_opts(self.cols, self.rows)
         };
+        let global_log = state.logging.read().map_err(lock_err)?.clone();
         let vault = state.vault.lock().map_err(lock_err)?;
         let profiles = state.profiles.lock().map_err(lock_err)?;
         match self.target {
@@ -446,7 +468,7 @@ impl ConnectRequest {
                         user: user.trim().to_string(),
                         auth,
                         legacy,
-                        log_dir: log.then(|| state.paths.logs()),
+                        log: log.then(|| (global_log.clone(), state.paths.logs())),
                         jumps,
                         serial,
                     },
@@ -466,7 +488,7 @@ impl ConnectRequest {
                     vault.as_ref(),
                     username,
                     password,
-                    state.paths.logs(),
+                    (&global_log, state.paths.logs()),
                     opts,
                 )
             }
@@ -752,7 +774,7 @@ mod tests {
             vault,
             user.map(Into::into),
             pass.map(Into::into),
-            "/logs".into(),
+            (&LogConfig::default(), "/logs".into()),
             base_opts(80, 24),
         )
     }

@@ -147,3 +147,13 @@ de prueba, el tramo del actualizador se salta.
 Desde la Fase 5, Multi-Exec y el copiloto son Pro: `phase3.mjs` y `phase4.mjs` escriben antes una
 licencia Pro de desarrollo en el directorio de datos (`e2e/license.mjs`, necesita
 `target/debug/termx-license`).
+
+`logging.mjs` recorre los logs de sesión personalizables: ajuste global (registrar todo,
+plantilla `%f/%n_%Y-%m-%d_%t.log`, marca `[%h:%M:%s.%l] `), regex inválida (la vista previa
+lo dice y no se guarda), carpeta con plantilla y regex propias, sesión que hereda y cambia
+fin de línea (CRLF) y «añadir al final». Conecta y comprueba el archivo real en
+`$TERMX_DATA_DIR/logs/Clientes/lab-local/`. Usa el simulador Cisco del puerto 2222.
+
+```bash
+TERMX_DATA_DIR=/tmp/termx-e2e-data node apps/desktop/e2e/logging.mjs   # capturas en /tmp/termx-e2e/logging
+```

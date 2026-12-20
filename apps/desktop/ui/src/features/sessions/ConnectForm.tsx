@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Zap } from "lucide-react";
 import { btnPrimary, field, input } from "../../components/ui";
 import { DEFAULT_SERIAL, type ProfileNode, type Protocol, type SerialSettings } from "../../ipc/profiles";
@@ -7,6 +7,7 @@ import { useT } from "../../i18n";
 import { shortcutHint } from "../../app/shortcuts";
 import { SerialFields } from "../serial/SerialFields";
 import { hasCap } from "../../ipc/edition";
+import { loggingGet } from "../../ipc/logging";
 
 interface Props {
   /** Sesiones guardadas: las SSH se ofrecen como bastión. */
@@ -30,6 +31,8 @@ export function ConnectForm({ nodes, onConnect }: Props) {
   const [passphrase, setPassphrase] = useState("");
   const [legacy, setLegacy] = useState(false);
   const [log, setLog] = useState(false);
+  // Marcado de entrada si el ajuste global registra todas las sesiones.
+  useEffect(() => { loggingGet().then((c) => setLog(c.enabled)).catch(() => {}); }, []);
   const [jumpId, setJumpId] = useState("");
   const [serial, setSerial] = useState<SerialSettings>(DEFAULT_SERIAL);
 

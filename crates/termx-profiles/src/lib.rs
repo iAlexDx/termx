@@ -110,6 +110,14 @@ impl Protocol {
             Self::Serial => 0,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+            Self::Telnet => "telnet",
+            Self::Serial => "serial",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +226,32 @@ pub struct Settings {
     /// Carpeta de logs; si no hay, la de la app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_dir: Option<String>,
+    /// Plantilla del nombre del log (`%n_%Y%m%d-%t.log`, ver `termx_session::logname`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_file_name: Option<String>,
+    /// Regex buscar → reemplazar sobre el nombre generado. Patrón vacío = sin regex
+    /// (corta la herencia).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_name_rewrite: Option<NameRewrite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_timestamps: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_timestamp_format: Option<String>,
+    /// Guardar los códigos de terminal tal cual.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_raw: Option<bool>,
+    /// Líneas propias de TermX (conectado, cerrada).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_notes: Option<bool>,
+    /// `lf` | `crlf`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_line_ending: Option<String>,
+    /// `unique` | `append` | `overwrite`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_on_exists: Option<String>,
+    /// 0 = sin límite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_max_size_mb: Option<u32>,
     /// Reconectar solo si la conexión se pierde (no tras un `exit`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_reconnect: Option<bool>,
@@ -233,6 +267,30 @@ pub struct Settings {
     pub tunnels: Option<Vec<TunnelSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serial: Option<SerialSettings>,
+}
+
+/// Regex que reescribe el nombre del log (`$1`, `${grupo}` en el reemplazo).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NameRewrite {
+    pub pattern: String,
+    pub replace: String,
+}
+
+/// Ajustes de log que la sesión fija o hereda de sus carpetas. `None` = el ajuste
+/// global de la app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogOverrides {
+    pub file_name: Option<String>,
+    pub name_rewrite: Option<NameRewrite>,
+    pub timestamps: Option<bool>,
+    pub timestamp_format: Option<String>,
+    pub raw: Option<bool>,
+    pub notes: Option<bool>,
+    pub line_ending: Option<String>,
+    pub on_exists: Option<String>,
+    pub max_size_mb: Option<u32>,
 }
 
 /// Una carpeta o una sesión del árbol.
@@ -281,8 +339,10 @@ pub struct Resolved {
     pub device: Option<ManualHint>,
     pub term: String,
     pub keepalive_secs: u32,
-    pub logging: bool,
+    /// `None` = lo que diga el ajuste global de logs.
+    pub logging: Option<bool>,
     pub log_dir: Option<String>,
+    pub log: LogOverrides,
     pub auto_reconnect: bool,
     pub color: Option<String>,
     /// Bastión directo (el siguiente salto hacia atrás); la cadena completa la da
@@ -557,8 +617,19 @@ impl ProfileStore {
             device: pick!(device),
             term: pick!(term).unwrap_or_else(|| "xterm-256color".into()),
             keepalive_secs: pick!(keepalive_secs).unwrap_or(30),
-            logging: pick!(logging).unwrap_or(false),
+            logging: pick!(logging),
             log_dir: pick!(log_dir).filter(|d| !d.is_empty()),
+            log: LogOverrides {
+                file_name: pick!(log_file_name).filter(|f| !f.trim().is_empty()),
+                name_rewrite: pick!(log_name_rewrite),
+                timestamps: pick!(log_timestamps),
+                timestamp_format: pick!(log_timestamp_format).filter(|f| !f.is_empty()),
+                raw: pick!(log_raw),
+                notes: pick!(log_notes),
+                line_ending: pick!(log_line_ending),
+                on_exists: pick!(log_on_exists),
+                max_size_mb: pick!(log_max_size_mb),
+            },
             auto_reconnect: pick!(auto_reconnect).unwrap_or(false),
             color: pick!(color),
             jump: pick!(jump).filter(|j| !j.is_empty() && *j != node.id),

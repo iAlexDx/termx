@@ -63,11 +63,13 @@ const KNOWN: Record<string, MessageKey> = {
   notInEdition: "errors.notInEdition",
   updater: "errors.updater",
   notAnExport: "errors.notAnExport",
+  logBadRegex: "errors.logBadRegex",
+  logEmptyName: "errors.logEmptyName",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */
 const WITH_DETAIL = new Set([
-  "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
+  "logBadRegex", "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
   "telnet", "serial", "jumpNotSsh", "jumpCycle", "patternInvalid", "aiBadUrl", "aiUnavailable", "aiBadResponse",
   "aiEngineFailed", "aiEngineTimeout", "aiDownloadNetwork", "aiDisk",
   "updater",

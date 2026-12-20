@@ -14,7 +14,10 @@ import { useDialogs } from "../dialogs/Dialogs";
 import { useT } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import type { EditRequest } from "./SessionTree";
-import { VENDORS, inherited } from "./tree";
+import { VENDORS, ancestors, inherited } from "./tree";
+import { LogFields } from "../logging/LogFields";
+import { hasOwnLog, logInherit, logToSettings, settingsToLog } from "../logging/profileLog";
+import { DEFAULT_LOG, loggingGet, type LogConfig } from "../../ipc/logging";
 
 type Tri = "" | "yes" | "no";
 type TunnelMode = "" | "own" | "none";
@@ -53,8 +56,8 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
   const [legacy, setLegacy] = useState<Tri>(toTri(s.legacyAlgorithms));
   const [vendor, setVendor] = useState(s.device?.vendor ?? "");
   const [force, setForce] = useState(s.device?.force ?? false);
-  const [logging, setLogging] = useState<Tri>(toTri(s.logging));
-  const [logDir, setLogDir] = useState(s.logDir ?? "");
+  const [log, setLog] = useState<Partial<LogConfig>>(settingsToLog(s));
+  const [globalLog, setGlobalLog] = useState<LogConfig>(DEFAULT_LOG);
   const [autoReconnect, setAutoReconnect] = useState<Tri>(toTri(s.autoReconnect));
   const [color, setColor] = useState(s.color ?? "");
   const [keepalive, setKeepalive] = useState(s.keepaliveSecs?.toString() ?? "");
@@ -74,6 +77,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
     else setCreds(null);
   };
   useEffect(() => { void loadCreds(); }, []);
+  useEffect(() => { loggingGet().then(setGlobalLog).catch(() => {}); }, []);
 
   const inh = <K extends keyof Settings>(k: K, show: (v: NonNullable<Settings[K]>) => string, fallback: string) => {
     const i = inherited(nodes, parent, k);
@@ -104,8 +108,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
       auth,
       legacyAlgorithms: fromTri(legacy),
       device: v ? { vendor: v.vendor, os: v.os, force } : undefined,
-      logging: fromTri(logging),
-      logDir: opt(logDir),
+      ...logToSettings(log),
       autoReconnect: fromTri(autoReconnect),
       color: opt(color),
       keepaliveSecs: keepalive ? Number(keepalive) : undefined,
@@ -235,11 +238,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
               {VENDORS.map((v) => <option key={v.vendor} value={v.vendor}>{v.label}</option>)}
             </select>
           </Label>
-          <Label text={t("editor.logging")}>{triSelect(logging, setLogging, inh("logging", triLabel, triLabel(false)))}</Label>
           <Label text={t("editor.autoReconnect")}>{triSelect(autoReconnect, setAutoReconnect, inh("autoReconnect", triLabel, triLabel(false)))}</Label>
-          <Label text={t("editor.logDir")}>
-            <input className={input} value={logDir} onChange={(e) => setLogDir(e.target.value)} placeholder={inh("logDir", (v) => v, t("editor.logDirDefault"))} />
-          </Label>
           <Label text={t("editor.keepalive")}>
             <input className={input} type="number" min={0} value={keepalive} onChange={(e) => setKeepalive(e.target.value)}
               placeholder={inh("keepaliveSecs", (v) => String(v), "30")} />
@@ -284,6 +283,18 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
             ))}
           </div>
         )}
+        <details className="rounded-md border border-ink-800 px-3 py-2" open={hasOwnLog(s)} data-testid="editor-log">
+          <summary className="cursor-pointer select-none text-sm font-medium text-ink-300">{t("logs.section")}</summary>
+          <p className="mb-2 mt-1 text-xs text-ink-500">{t("logs.sectionNote")}</p>
+          <LogFields value={log} onChange={setLog} inherit={logInherit(globalLog, nodes, parent)} sample={{
+            session: kind === "session" ? name || "rt-01" : "rt-01",
+            host: host || (inherited(nodes, parent, "host")?.value as string | undefined) || (isSerial ? serial.port : "10.0.0.1"),
+            user: username || (inherited(nodes, parent, "username")?.value as string | undefined) || "",
+            port: isSerial ? null : port ? Number(port) : ((inherited(nodes, parent, "port")?.value as number | undefined) ?? (effProtocol === "telnet" ? 23 : 22)),
+            protocol: effProtocol,
+            folders: [...ancestors(nodes, parent).reverse().map((a) => a.name), ...(kind === "folder" && name ? [name] : [])],
+          }} />
+        </details>
         <Label text={t("editor.notes")}><textarea className={`${input} h-14`} value={notes} onChange={(e) => setNotes(e.target.value)} /></Label>
         {error && <p className="text-sm text-red-400">{error}</p>}
         <div className="flex justify-end gap-2">

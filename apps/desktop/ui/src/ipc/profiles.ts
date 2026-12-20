@@ -54,6 +54,17 @@ export interface Settings {
   keepaliveSecs?: number;
   logging?: boolean;
   logDir?: string;
+  /** Plantilla del nombre del log (`%n_%Y%m%d-%t.log`). */
+  logFileName?: string;
+  /** Regex sobre el nombre generado; patrón "" = sin regex (corta la herencia). */
+  logNameRewrite?: { pattern: string; replace: string };
+  logTimestamps?: boolean;
+  logTimestampFormat?: string;
+  logRaw?: boolean;
+  logNotes?: boolean;
+  logLineEnding?: "lf" | "crlf";
+  logOnExists?: "unique" | "append" | "overwrite";
+  logMaxSizeMb?: number;
   autoReconnect?: boolean;
   color?: string;
   /** Sesión guardada que hace de bastión; "" = conexión directa (corta la herencia). */
@@ -82,7 +93,8 @@ export interface Resolved {
   username: string | null;
   auth: AuthSetting;
   legacyAlgorithms: boolean;
-  logging: boolean;
+  /** null = lo que diga el ajuste global de logs. */
+  logging: boolean | null;
   autoReconnect: boolean;
   color: string | null;
   jump: string | null;
