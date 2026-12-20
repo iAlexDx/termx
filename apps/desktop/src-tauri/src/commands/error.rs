@@ -104,6 +104,7 @@ impl From<termx_session::SessionError> for CmdError {
             E::Ssh(e) => e.into(),
             E::Telnet(e) => Self::new("telnet", e.to_string()),
             E::Serial(e) => Self::new("serial", e.to_string()),
+            E::Local(e) => Self::new("localShell", e.to_string()),
         }
     }
 }

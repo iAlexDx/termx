@@ -33,7 +33,8 @@ pub enum AuthRequest {
     },
 }
 
-/// Qué abrir: conexión rápida (formulario) o un perfil guardado del árbol.
+/// Qué abrir: conexión rápida (formulario o línea de comando), un perfil guardado del
+/// árbol o la terminal local.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TargetRequest {
@@ -65,6 +66,8 @@ pub enum TargetRequest {
         username: Option<String>,
         password: Option<String>,
     },
+    /// Shell del propio equipo. `shell`: id de [`local_shells`]; `None` = la predeterminada.
+    Local { shell: Option<String> },
 }
 
 #[derive(Debug, Deserialize)]
@@ -384,6 +387,10 @@ fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
     let target = match q.protocol {
         Protocol::Ssh => {
             needs_host()?;
+            // Desde la línea de comando se puede escribir `ssh 10.0.0.1`: la UI pregunta.
+            if q.user.is_empty() {
+                return Err(CmdError::new("needsUsername", "usuario requerido"));
+            }
             let auth = match q.auth {
                 Some(AuthRequest::Password { password }) => SshAuth::Password(password),
                 Some(AuthRequest::Key { path, passphrase }) => SshAuth::PrivateKey {
@@ -475,6 +482,14 @@ impl ConnectRequest {
                     opts,
                 )
             }
+            TargetRequest::Local { shell } => Ok(Plan {
+                target: termx_session::Target::Local(termx_local::LocalConfig::from_id(
+                    shell.as_deref().filter(|s| !s.is_empty()),
+                )),
+                // Sin resaltado: la salida de la shell propia ya trae sus colores.
+                opts: base_opts(self.cols, self.rows),
+                tunnels: Vec::new(),
+            }),
             TargetRequest::Profile {
                 id,
                 username,
@@ -580,6 +595,12 @@ pub async fn open_session(
         tunnels,
         tunnel_errors,
     })
+}
+
+/// Shells que la terminal local puede abrir en este equipo (la predeterminada primero).
+#[tauri::command]
+pub fn local_shells() -> Vec<termx_local::ShellInfo> {
+    termx_local::available_shells()
 }
 
 /// xterm.js confirma bytes ya pintados (control de flujo).
@@ -739,6 +760,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(req.plan(&state).err().unwrap().code, "missingSerialPort");
+    }
+
+    #[test]
+    fn command_line_targets_ask_for_what_is_missing_and_local_shell_plans() {
+        let state = AppState::new(&std::env::temp_dir().join("termx-desktop-test-cmdline"));
+        // `ssh 10.0.0.1` desde la línea de comando: sin usuario ni contraseña, la UI pregunta.
+        let plan = |json: &str| {
+            serde_json::from_str::<ConnectRequest>(json)
+                .unwrap()
+                .plan(&state)
+        };
+        let no_user =
+            plan(r#"{"target":{"kind":"quick","host":"10.0.0.1","port":22},"cols":80,"rows":24}"#);
+        assert_eq!(no_user.err().unwrap().code, "needsUsername");
+        let no_pass = plan(
+            r#"{"target":{"kind":"quick","host":"10.0.0.1","port":22,"user":"admin"},"cols":80,"rows":24}"#,
+        );
+        assert_eq!(no_pass.err().unwrap().code, "needsPassword");
+        // Terminal local: un id desconocido cae en la shell predeterminada.
+        let local =
+            plan(r#"{"target":{"kind":"local","shell":"no-existe"},"cols":80,"rows":24}"#).unwrap();
+        match local.target {
+            termx_session::Target::Local(cfg) => {
+                assert_eq!(cfg.program, termx_local::LocalConfig::from_id(None).program)
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(local.opts.highlight.is_none());
     }
 
     fn vault_with_password() -> (Vault, String) {

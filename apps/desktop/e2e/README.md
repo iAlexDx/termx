@@ -157,3 +157,18 @@ fin de línea (CRLF) y «añadir al final». Conecta y comprueba el archivo real
 ```bash
 TERMX_DATA_DIR=/tmp/termx-e2e-data node apps/desktop/e2e/logging.mjs   # capturas en /tmp/termx-e2e/logging
 ```
+
+`newtab.mjs` recorre la pestaña nueva con línea de comando y la terminal local (un Cisco por
+SSH y un MikroTik por Telnet):
+
+```bash
+target/debug/termx-fake-device --persona cisco --port 2250 &
+target/debug/termx-fake-device --persona mikrotik --port 2252 --telnet-port 2353 &
+SHELL=/bin/bash node apps/desktop/e2e/newtab.mjs
+```
+
+Escribe `ssh 127.0.0.1@admin -p 2250` (usuario y host al revés: lo corrige y avisa), comprueba
+que los campos se llenan y que editar el puerto reescribe el comando, conecta con Enter (pide
+la contraseña), cambia a "Línea de comando" (recientes, error de puerto, Telnet), cambia a
+"Terminal local" (bash real; `ssh …` escrito ahí abre su propia pestaña de TermX) y termina en
+inglés. Deja el modo por defecto ("Formulario + comando") para las demás pruebas.

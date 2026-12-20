@@ -10,6 +10,11 @@ import { CommandPalette, type PaletteAction } from "../features/palette/CommandP
 import { ProfileEditor } from "../features/profiles/ProfileEditor";
 import { SessionTree, type EditRequest } from "../features/profiles/SessionTree";
 import { ConnectForm } from "../features/sessions/ConnectForm";
+import { CommandLauncher } from "../features/newtab/CommandLauncher";
+import { NewTabSettings } from "../features/newtab/NewTabSettings";
+import { localShells, rememberCommand, useNewTabSettings } from "../features/newtab/settings";
+import { INTERCEPTED, commandTitle, parseCommand } from "../features/newtab/commandLine";
+import { describeForLocal, quickTarget, savedRefs } from "../features/newtab/Understood";
 import { TerminalPane, type PaneState } from "../features/terminal/TerminalPane";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { SftpPanel } from "../features/sftp/SftpPanel";
@@ -115,6 +120,10 @@ export function App() {
   const [scriptsOpen, setScriptsOpen] = useState(false);
   /** Actualización encontrada (al arrancar o a mano) y aún no instalada. */
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [newTab] = useNewTabSettings();
+  const [newTabSettingsOpen, setNewTabSettingsOpen] = useState(false);
+  /** Página de pestaña nueva: el formulario aunque el modo sea otro (paleta, "Abrir el formulario"). */
+  const [showForm, setShowForm] = useState<{ command: string } | null>(null);
 
   // Portable pedido pero la carpeta no admite escritura: se avisa una vez al arrancar.
   useEffect(() => {
@@ -164,20 +173,61 @@ export function App() {
   const newPane = (target: Target, name: string, autoReconnect = false, color?: string | null): Pane =>
     ({ key: nextKey++, target, name, autoReconnect, color, epoch: 0, connecting: true });
 
-  const openTab = (pane: Pane) => {
+  /** `activate = false` (Ctrl+Enter en la línea de comando): se abre detrás. */
+  const openTab = (pane: Pane, activate = true) => {
     const key = nextKey++;
     setTabs((ts) => [...ts, { key, panes: [pane], dir: "row", focus: pane.key }]);
-    setActive(key);
+    if (activate) setActive(key);
   };
 
-  const connectProfile = async (id: string) => {
+  const connectProfile = async (id: string, keepOpen = false) => {
     try {
       const r = await profileResolve(id);
-      openTab(newPane({ kind: "profile", id }, r.name, r.autoReconnect, r.color));
+      openTab(newPane({ kind: "profile", id }, r.name, r.autoReconnect, r.color), !keepOpen);
       refreshVault();
     } catch (e) {
       setNotice(errorText(tr, asCmdError(e)));
     }
+  };
+
+  /** Terminal local con la shell elegida en Ajustes de la pestaña nueva. */
+  const openLocal = async () => {
+    const shells = await localShells();
+    const shell = newTab.localShell || undefined;
+    const name = shells.find((s) => s.id === shell)?.name ?? shells[0]?.name ?? tr("newtab.mode.local");
+    openTab(newPane({ kind: "local", shell }, name));
+  };
+  /** Botón + y Ctrl+Shift+T: lo que diga el ajuste "Al abrir una pestaña nueva". */
+  const openNewTab = () => {
+    setShowForm(null);
+    if (newTab.mode === "local") void openLocal();
+    else setActive(null);
+  };
+  const showQuickForm = (command = "") => { setShowForm({ command }); setActive(null); };
+
+  // ssh/telnet/serial/open escritos en la terminal local se abren en una pestaña de TermX.
+  const saved = useMemo(() => savedRefs(nodes), [nodes]);
+  const caps = { telnet: hasCap("telnet"), serial: hasCap("serial") };
+  const parseLocal = (line: string) => {
+    const word = line.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    return INTERCEPTED.includes(word) || line.trim().startsWith("/S ") ? parseCommand(line, saved, caps) : null;
+  };
+  const localIntercept = {
+    describe: (line: string) => {
+      const r = parseLocal(line);
+      // Mientras solo está la primera palabra (`ssh`), aún no hay nada que corregir.
+      if (!r || (!r.ok && line.trim().split(/\s+/).length < 2)) return null;
+      return describeForLocal(tr, r);
+    },
+    open: (line: string) => {
+      const r = parseLocal(line);
+      if (!r?.ok) return false;
+      rememberCommand(line.trim());
+      const c = r.command;
+      if (c.kind === "profile") void connectProfile(c.id);
+      else openTab(newPane(quickTarget(c), commandTitle(c)));
+      return true;
+    },
   };
 
   const activeTab = tabs.find((t) => t.key === active) ?? null;
@@ -249,7 +299,7 @@ export function App() {
   const run = (s: Shortcut) => {
     switch (s) {
       case "palette": setPalette(true); break;
-      case "newTab": setActive(null); break;
+      case "newTab": openNewTab(); break;
       case "closePane": if (activeTab && focusedPane) closePane(activeTab.key, focusedPane.key); break;
       case "splitRight": split("row"); break;
       case "splitDown": split("col"); break;
@@ -289,7 +339,9 @@ export function App() {
     sftp: "sftp", tunnels: "tunnels", multiExec: "multiExec", aiSettings: "ai", scripts: "scripting",
   };
   const allActions: PaletteAction[] = [
-    { id: "quick", label: tr("actions.quick"), hint: shortcutHint("newTab"), run: () => setActive(null) },
+    { id: "quick", label: tr("actions.quick"), run: () => showQuickForm() },
+    { id: "openLocal", label: tr("actions.openLocal"), run: () => void openLocal() },
+    { id: "newTabSettings", label: tr("actions.newTabSettings"), run: () => setNewTabSettingsOpen(true) },
     { id: "newSession", label: tr("actions.newSaved"), run: () => setEditing({ mode: "new", kind: "session", parent: null }) },
     { id: "newFolder", label: tr("actions.newFolder"), run: () => setEditing({ mode: "new", kind: "folder", parent: null }) },
     { id: "vault", label: tr("actions.vault"), run: () => setVaultOpen(true) },
@@ -401,7 +453,8 @@ export function App() {
                 </div>
               );
             })}
-            <button onClick={() => setActive(null)} aria-label={tr("app.newSession")} title={tr("app.quickConnectTitle", { key: shortcutHint("newTab") })}
+            <button onClick={openNewTab} aria-label={tr("app.newSession")} data-testid="new-tab"
+              title={`${tr(`newtab.mode.${newTab.mode}`)} (${shortcutHint("newTab")})`}
               className={`mb-1 grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors ${active === null ? "bg-brand-500/15 text-brand-300" : "text-ink-400 hover:bg-ink-800 hover:text-ink-100"}`}>
               <Plus size={16} aria-hidden />
             </button>
@@ -409,7 +462,18 @@ export function App() {
 
           <div className="flex min-h-0 flex-1">
           <main className="relative min-h-0 min-w-0 flex-1">
-            {active === null && <ConnectForm nodes={nodes} onConnect={(target, title) => openTab(newPane(target, title))} />}
+            {active === null && (newTab.mode === "command" && !showForm ? (
+              <CommandLauncher nodes={nodes}
+                onConnect={(target, title, keepOpen) => openTab(newPane(target, title), !keepOpen)}
+                onConnectProfile={(id, keepOpen) => void connectProfile(id, keepOpen)}
+                onOpenForm={showQuickForm} onOpenLocal={() => void openLocal()}
+                onSettings={() => setNewTabSettingsOpen(true)} />
+            ) : (
+              <ConnectForm key={showForm?.command ?? ""} nodes={nodes} initialCommand={showForm?.command}
+                onConnect={(target, title, keepOpen) => openTab(newPane(target, title), !keepOpen)}
+                onConnectProfile={(id, keepOpen) => void connectProfile(id, keepOpen)}
+                onSettings={() => setNewTabSettingsOpen(true)} />
+            ))}
             {tabs.map((t) => (
               <div key={t.key} className={`h-full w-full gap-px bg-ink-800/80 ${active === t.key ? "flex" : "hidden"} ${t.dir === "row" ? "flex-row" : "flex-col"}`}>
                 {t.panes.map((p) => (
@@ -422,7 +486,8 @@ export function App() {
                       if (patch.opened && p.forcedVendor) void sessionSetVendor(patch.opened.id, p.forcedVendor);
                     }}
                     onShortcut={(e) => matchShortcut(e, true) !== null}
-                    mirror={mirrorIds.length > 0 && multiTargets.includes(p.key) ? mirrorWrite : undefined} />
+                    mirror={mirrorIds.length > 0 && multiTargets.includes(p.key) ? mirrorWrite : undefined}
+                    intercept={p.target.kind === "local" && newTab.intercept ? localIntercept : undefined} />
                 ))}
               </div>
             ))}
@@ -539,6 +604,7 @@ export function App() {
         ) : null;
       })()}
       {themeMenu && <ThemeMenu onClose={() => setThemeMenu(false)} />}
+      {newTabSettingsOpen && <NewTabSettings onClose={() => setNewTabSettingsOpen(false)} />}
       {licenseOpen && license && (
         <LicensePanel status={license} onStatus={setLicense} update={update} onUpdate={setUpdate}
           onClose={() => setLicenseOpen(false)} />

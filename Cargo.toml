@@ -4,6 +4,7 @@ members = [
     "crates/termx-core",
     "crates/termx-telnet",
     "crates/termx-serial",
+    "crates/termx-local",
     "crates/termx-sftp",
     "crates/termx-fingerprint",
     "crates/termx-ssh",
@@ -31,6 +32,7 @@ rust-version = "1.85"
 termx-core = { path = "crates/termx-core" }
 termx-telnet = { path = "crates/termx-telnet" }
 termx-serial = { path = "crates/termx-serial" }
+termx-local = { path = "crates/termx-local" }
 termx-sftp = { path = "crates/termx-sftp" }
 termx-fingerprint = { path = "crates/termx-fingerprint" }
 termx-ssh = { path = "crates/termx-ssh" }

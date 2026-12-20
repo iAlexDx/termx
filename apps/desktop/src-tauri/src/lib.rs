@@ -47,6 +47,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             edition::app_edition,
             commands::session::open_session,
+            commands::session::local_shells,
             commands::session::write_session,
             commands::session::resize_session,
             commands::session::ack_session,

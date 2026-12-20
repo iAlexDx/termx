@@ -1,4 +1,4 @@
-//! Ciclo de vida de una sesión interactiva (SSH, Telnet o Serial).
+//! Ciclo de vida de una sesión interactiva (SSH, Telnet, Serial o terminal local).
 
 use bytes::Bytes;
 use serde::Serialize;
@@ -12,6 +12,7 @@ use termx_ssh::{PtyWriter, SshConfig, SshConnection, SshError};
 use termx_telnet::{TelnetCloser, TelnetConfig, TelnetError, TelnetWriter};
 
 use termx_highlight::{Highlighter, RuleSet};
+use termx_local::{LocalCloser, LocalConfig, LocalError, LocalWriter};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -117,6 +118,8 @@ pub enum Target {
         via: Option<SshConfig>,
     },
     Serial(SerialConfig),
+    /// Shell del propio equipo.
+    Local(LocalConfig),
 }
 
 impl Target {
@@ -125,6 +128,7 @@ impl Target {
             Self::Ssh(_) => Protocol::Ssh,
             Self::Telnet { .. } => Protocol::Telnet,
             Self::Serial(_) => Protocol::Serial,
+            Self::Local(_) => Protocol::Local,
         }
     }
 }
@@ -138,6 +142,8 @@ pub enum SessionError {
     Telnet(#[from] TelnetError),
     #[error(transparent)]
     Serial(#[from] SerialError),
+    #[error(transparent)]
+    Local(#[from] LocalError),
 }
 
 /// Datos de la conexión que la UI muestra al abrir la pestaña.
@@ -178,6 +184,7 @@ enum Writer {
     Ssh(PtyWriter),
     Telnet(TelnetWriter),
     Serial(SerialWriter),
+    Local(LocalWriter),
 }
 
 /// Cierre según el transporte.
@@ -186,6 +193,7 @@ enum Closer {
     /// La conexión al bastión, si el Telnet va por SSH.
     Telnet(TelnetCloser, Option<Arc<SshConnection>>),
     Serial(SerialCloser),
+    Local(LocalCloser),
 }
 
 impl Closer {
@@ -201,6 +209,7 @@ impl Closer {
                 }
             }
             Self::Serial(s) => s.close(),
+            Self::Local(l) => l.close(),
         }
     }
 }
@@ -306,6 +315,22 @@ pub async fn open_target(
                 s.events,
                 Writer::Serial(s.writer),
                 Closer::Serial(closer),
+                None,
+                banner,
+                None,
+                0,
+                header,
+            )
+        }
+        Target::Local(cfg) => {
+            let l = termx_local::open(cfg, opts.cols, opts.rows)?;
+            let closer = l.closer();
+            let banner = cfg.describe();
+            let header = format!("--- TermX: terminal local {}", cfg.name);
+            (
+                l.events,
+                Writer::Local(l.writer),
+                Closer::Local(closer),
                 None,
                 banner,
                 None,
@@ -546,6 +571,7 @@ impl SessionHandle {
             Writer::Ssh(w) => w.write(data).await?,
             Writer::Telnet(w) => w.write(&data).await?,
             Writer::Serial(w) => w.write(&data).await?,
+            Writer::Local(w) => w.write(&data).await?,
         }
         Ok(())
     }
@@ -557,6 +583,7 @@ impl SessionHandle {
             Writer::Ssh(w) => w.resize(cols, rows).await?,
             Writer::Telnet(w) => w.resize(cols, rows).await?,
             Writer::Serial(_) => {}
+            Writer::Local(w) => w.resize(cols, rows)?,
         }
         Ok(())
     }

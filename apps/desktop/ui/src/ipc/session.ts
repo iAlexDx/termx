@@ -26,7 +26,9 @@ export type Target =
       jumpId?: string;
       serial?: SerialSettings;
     }
-  | { kind: "profile"; id: string; username?: string; password?: string };
+  | { kind: "profile"; id: string; username?: string; password?: string }
+  /** Shell del propio equipo. `shell`: id de `local_shells`; sin él, la predeterminada. */
+  | { kind: "local"; shell?: string };
 
 export interface Fingerprint {
   vendor: string;
