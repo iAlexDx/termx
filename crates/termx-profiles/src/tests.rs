@@ -87,7 +87,7 @@ fn nearest_value_wins_and_sources_are_reported() {
     assert_eq!(r.port, 2222);
     assert_eq!(r.username.as_deref(), Some("netops"));
     assert!(r.legacy_algorithms);
-    assert!(r.logging);
+    assert_eq!(r.logging, Some(true));
     assert_eq!(r.device.unwrap().vendor, Vendor::Cisco);
     assert_eq!(
         r.auth,
@@ -451,4 +451,68 @@ fn tunnels_are_validated_and_inherited() {
     let json = serde_json::to_value(&socks).unwrap();
     assert_eq!(json["kind"], "dynamic");
     assert_eq!(json["bindPort"], 1080);
+}
+
+#[test]
+fn log_settings_inherit_field_by_field() {
+    let mut s = ProfileStore::default();
+    let folder = s
+        .add(
+            None,
+            NodeKind::Folder,
+            "ACME",
+            Settings {
+                log_file_name: Some("%f/%n_%Y%m%d.log".into()),
+                log_name_rewrite: Some(NameRewrite {
+                    pattern: r"\.acme\.com$".into(),
+                    replace: String::new(),
+                }),
+                log_timestamps: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let own = s
+        .add(
+            Some(&folder),
+            NodeKind::Session,
+            "rt01",
+            Settings {
+                host: Some("rt01.acme.com".into()),
+                log_timestamps: Some(true),
+                log_raw: Some(true),
+                // Patrón vacío: esta sesión no usa la regex de la carpeta.
+                log_name_rewrite: Some(NameRewrite::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let plain = s
+        .add(
+            None,
+            NodeKind::Session,
+            "lab",
+            Settings {
+                host: Some("lab".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let r = s.resolve(&own).unwrap();
+    assert_eq!(r.log.file_name.as_deref(), Some("%f/%n_%Y%m%d.log"));
+    assert_eq!(r.log.timestamps, Some(true));
+    assert_eq!(r.log.raw, Some(true));
+    assert_eq!(r.log.name_rewrite, Some(NameRewrite::default()));
+    assert_eq!(
+        r.log.notes, None,
+        "lo que nadie fija viene del ajuste global"
+    );
+    assert!(matches!(r.sources["logFileName"], Source::Inherited { .. }));
+    assert_eq!(r.sources["logRaw"], Source::Own);
+    assert_eq!(r.sources["logNotes"], Source::Default);
+
+    let r = s.resolve(&plain).unwrap();
+    assert_eq!(r.logging, None);
+    assert_eq!(r.log, LogOverrides::default());
 }

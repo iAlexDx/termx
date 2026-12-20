@@ -5104,6 +5104,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "chrono",
  "serde",
  "serde_json",
  "tauri",
@@ -5251,6 +5252,7 @@ dependencies = [
  "bytes",
  "chrono",
  "libc",
+ "regex",
  "serde",
  "serde_json",
  "termx-core",

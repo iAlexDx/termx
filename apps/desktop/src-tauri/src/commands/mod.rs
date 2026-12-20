@@ -4,6 +4,7 @@ pub mod highlight;
 pub mod host_key;
 pub mod known_hosts;
 pub mod license;
+pub mod logging;
 pub mod multiexec;
 pub mod profiles;
 pub mod scripts;

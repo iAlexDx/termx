@@ -9,7 +9,7 @@ use termx_license::{Feature, Gate, Verifier};
 use termx_profiles::ProfileStore;
 use termx_profiles::snippets::SnippetStore;
 use termx_scripting::ScriptRun;
-use termx_session::SessionHandle;
+use termx_session::{LogConfig, SessionHandle};
 use termx_sftp::SftpClient;
 use termx_ssh::forward::{Forward, ForwardSpec};
 use termx_ssh::known_hosts::{HostKeyDecision, KnownHosts};
@@ -40,6 +40,10 @@ impl Paths {
     }
     pub fn logs(&self) -> PathBuf {
         self.dir.join("logs")
+    }
+    /// Ajuste global de los logs de sesión.
+    pub fn logging(&self) -> PathBuf {
+        self.dir.join("logging.json")
     }
     pub fn snippets(&self) -> PathBuf {
         self.dir.join("snippets.json")
@@ -147,6 +151,8 @@ pub struct AppState {
     pub highlight: Mutex<HighlightConfig>,
     pub highlight_save: tokio::sync::Mutex<()>,
     pub highlight_rules: watch::Sender<Arc<RuleSet>>,
+    /// Ajuste global de logs; carpetas y sesiones lo cambian campo a campo.
+    pub logging: RwLock<LogConfig>,
     /// IA local opcional. Apagada = un `RwLock` con `Disabled` y nada más.
     #[cfg(feature = "ai")]
     pub ai: crate::commands::ai::AiState,
@@ -186,6 +192,7 @@ impl AppState {
             HighlightConfig::default()
         });
         let (highlight_rules, _) = watch::channel(Arc::new(highlight.rule_set()));
+        let logging = LogConfig::load(&paths.logging());
         let license = LicenseState::load(&paths.license());
         let updates = crate::commands::updates::UpdateSettings::load(&paths.updates());
         Self {
@@ -195,6 +202,7 @@ impl AppState {
             #[cfg(feature = "ai")]
             ai: crate::commands::ai::AiState::load(&paths.ai(), paths.ai_models()),
             highlight: Mutex::new(highlight),
+            logging: RwLock::new(logging),
             highlight_save: tokio::sync::Mutex::new(()),
             highlight_rules,
             known_hosts: Arc::new(KnownHosts::new(paths.known_hosts())),

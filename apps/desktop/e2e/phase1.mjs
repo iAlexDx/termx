@@ -112,7 +112,8 @@ try {
   const credSel = await labeled("Credencial", "select");
   const credId = await exec(`return arguments[0].options[1].value`, [{ [EL]: credSel }]);
   await setInput(credSel, credId);
-  await setInput(await labeled("Log con marcas de tiempo", "select"), "yes");
+  await exec(`document.querySelector('[data-testid="editor-log"]').open = true`);
+  await setInput(await css('[data-testid="log-enabled"]'), "yes");
   await setInput(await labeled("Reconectar si se cae", "select"), "yes");
   await setInput(await waitFind(() => xp(`//label[span[normalize-space(.)="Color de pestaña"]]//input[not(@type="color")]`)), "#e11d48");
   await click(await button("Guardar"));

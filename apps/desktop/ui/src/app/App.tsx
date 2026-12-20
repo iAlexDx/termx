@@ -24,6 +24,7 @@ import { orderedWriter, sessionSetVendor, writeSession, type OpenedSession } fro
 import { multiExecSend } from "../ipc/multiexec";
 import { MODE_ACCENT, VendorBadge, VendorMenu, fingerprintText, modeOf } from "../features/fingerprint/VendorBadge";
 import { HighlightPanel } from "../features/highlight/HighlightPanel";
+import { LogSettingsPanel } from "../features/logging/LogSettingsPanel";
 import { MultiExecBar, type MultiExecSession } from "../features/multiexec/MultiExecBar";
 import type { AiStatus } from "../ipc/ai";
 import { allows, licenseStatus, type LicenseStatus } from "../ipc/license";
@@ -31,7 +32,7 @@ import { updateCheck, updateStatus, type UpdateInfo } from "../ipc/updates";
 import { LicensePanel, TIER_STYLE } from "../features/license/LicensePanel";
 import { ScriptsPanel } from "../features/scripts/ScriptsPanel";
 import { edition, hasCap, type Capability } from "../ipc/edition";
-import { ArrowLeftRight, FileCode2, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
+import { ArrowLeftRight, FileCode2, FileText, FolderOpen, Highlighter, Languages, Layers, Lock, LockOpen, Palette, Plus, Search, Sparkles, X } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { ThemeMenu } from "../features/theme/ThemeMenu";
 import { useTheme } from "../features/theme/ThemeProvider";
@@ -98,6 +99,7 @@ export function App() {
   /** `undefined` = editor cerrado; `null` = snippet nuevo. */
   const [editingSnippet, setEditingSnippet] = useState<Snippet | null | undefined>(undefined);
   const [highlightOpen, setHighlightOpen] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
   const [multiOpen, setMultiOpen] = useState(false);
   /** Destinos de Multi-Exec por clave de panel. */
   const [multiTargets, setMultiTargets] = useState<number[]>([]);
@@ -295,6 +297,7 @@ export function App() {
     { id: "tunnels", label: tr("actions.tunnels"), run: () => setTunnelsOpen(true) },
     { id: "snippets", label: tr("actions.snippets"), run: () => setEditingSnippet(null) },
     { id: "highlight", label: tr("actions.highlight"), run: () => setHighlightOpen(true) },
+    { id: "logs", label: tr("actions.logs"), run: () => setLogsOpen(true) },
     { id: "multiExec", label: tr("actions.multiExec"), hint: shortcutHint("multiExec"), run: () => setMultiOpen((o) => !o) },
     { id: "aiSettings", label: tr("actions.aiSettings"), run: () => setAiSettingsOpen(true) },
     { id: "scripts", label: tr("actions.scripts"), run: () => setScriptsOpen((o) => !o) },
@@ -471,6 +474,8 @@ export function App() {
               )}
               <button onClick={() => setHighlightOpen(true)} title={tr("actions.highlight")}
                 className={statusBtn(false)}><Highlighter size={13} aria-hidden />{tr("highlight.short")}</button>
+              <button onClick={() => setLogsOpen(true)} title={tr("actions.logs")} data-testid="logs-toggle"
+                className={statusBtn(false)}><FileText size={13} aria-hidden />{tr("logs.short")}</button>
               {hasCap("tunnels") && (
                 <button onClick={() => setTunnelsOpen(true)} title={tr("actions.tunnels")}
                   className={statusBtn(false)}><ArrowLeftRight size={13} aria-hidden />{tr("tunnels.title")}</button>
@@ -520,6 +525,7 @@ export function App() {
           onSaved={(all) => { setSnippets(all); setEditingSnippet(undefined); }} />
       )}
       {highlightOpen && <HighlightPanel onClose={() => setHighlightOpen(false)} />}
+      {logsOpen && <LogSettingsPanel onClose={() => setLogsOpen(false)} />}
       {aiSettingsOpen && ai && (
         <Suspense fallback={null}>
           <AiSettingsPanel status={ai} onStatus={onAiStatus} onClose={() => setAiSettingsOpen(false)} />

@@ -16,11 +16,12 @@
 
 pub mod fingerprint;
 pub mod log;
+pub mod logname;
 pub mod multiexec;
 mod runtime;
 
 pub use fingerprint::{FingerprintHandle, SessionSnapshot, status_line};
-pub use log::{LogOptions, SessionLogger};
+pub use log::{LogConfig, LogOptions, NameVars, SessionLogger};
 pub use runtime::{
     CloseReason, ConnectedInfo, HIGH_WATERMARK, LOW_WATERMARK, MAX_BATCH_BYTES, SessionError,
     SessionEvent, SessionHandle, SessionOptions, SessionSink, Target, open, open_target,
