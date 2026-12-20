@@ -1,0 +1,16 @@
+[package]
+name = "termx-local"
+description = "Terminal local de TermX: la shell del sistema (PowerShell, cmd, WSL, bash, zsh) en un PTY"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+termx-core = { workspace = true }
+bytes = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+portable-pty = "0.9"

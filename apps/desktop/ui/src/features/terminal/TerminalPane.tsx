@@ -11,6 +11,7 @@ import { useDialogs } from "../dialogs/Dialogs";
 import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import { useTheme } from "../theme/ThemeProvider";
+import { LineTracker } from "../newtab/commandLine";
 
 export interface PaneState {
   title?: string;
@@ -34,6 +35,15 @@ interface Props {
   onShortcut: (e: KeyboardEvent) => boolean;
   /** Multi-Exec en modo espejo: el teclado va a todos los destinos, no solo a este panel. */
   mirror?: (data: string) => void;
+  /**
+   * Terminal local: `describe` dice qué entendió TermX de la línea que se va escribiendo
+   * (`null` = no es para TermX) y `open` la abre en una pestaña propia. Si `open` devuelve
+   * `true`, la línea no llega a la shell (se cancela con Ctrl+C).
+   */
+  intercept?: {
+    describe: (line: string) => { text: string; error?: boolean } | null;
+    open: (line: string) => boolean;
+  };
 }
 
 const ACK_EVERY = 128 * 1024;
@@ -52,7 +62,7 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
 const TERMINAL_FONT = "'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace";
 
 
-export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror }: Props) {
+export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
   const dialogs = useDialogs();
   const t = useT();
   const { def: themeDef } = useTheme();
@@ -64,9 +74,11 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
   const connectRef = useRef<() => void>(() => {});
-  const cbs = useRef({ onState, onShortcut, tr: t, mirror });
-  cbs.current = { onState, onShortcut, tr: t, mirror };
+  const cbs = useRef({ onState, onShortcut, tr: t, mirror, intercept });
+  cbs.current = { onState, onShortcut, tr: t, mirror, intercept };
   const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
+  /** Terminal local: lo que TermX entendió de la línea en curso. */
+  const [hint, setHint] = useState<{ text: string; error?: boolean } | null>(null);
 
   // Cambio de tema en caliente: xterm repinta con la paleta nueva.
   useEffect(() => {
@@ -204,6 +216,19 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
           } else if (t.kind === "profile" && e.code === "needsUsername") {
             const u = await dialogs.prompt({ title: tr("terminal.usernameTitle"), label: tr("terminal.usernameLabel") });
             if (u) { asked = { ...asked, username: u }; t = { ...t, username: u }; continue; }
+          } else if (t.kind === "quick" && e.code === "needsUsername") {
+            // Línea de comando sin usuario (`ssh 10.0.0.1`).
+            const u = await dialogs.prompt({ title: tr("terminal.usernameTitle"), label: tr("terminal.usernameLabel") });
+            if (u) { t = { ...t, user: u }; continue; }
+          } else if (t.kind === "quick" && (t.protocol ?? "ssh") === "ssh" && t.auth?.kind !== "key"
+            && (e.code === "needsPassword" || (e.code === "authRejected" && asked.password))) {
+            // Conexión rápida sin contraseña escrita: se pregunta aquí y no queda en ningún sitio.
+            const p = await dialogs.prompt({
+              title: tr("terminal.passwordTitle"),
+              label: e.code === "authRejected" ? tr("terminal.passwordRejected") : tr("terminal.passwordLabel"),
+              secret: true,
+            });
+            if (p !== null) { asked = { ...asked, password: p }; t = { ...t, auth: { kind: "password", password: p } }; continue; }
           } else if (t.kind === "profile" && (e.code === "needsPassword" || (e.code === "authRejected" && asked.password))) {
             const p = await dialogs.prompt({
               title: tr("terminal.passwordTitle"),
@@ -232,11 +257,24 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
 
     // Una cola por sesión abierta: si se reconecta, la sesión nueva tiene la suya.
     let writer: { id: number; write: (data: string) => void } | null = null;
+    const tracker = target.kind === "local" ? new LineTracker() : null;
     const input = term.onData((data) => {
       const id = sessionId.current;
       if (id !== null) {
         if (cbs.current.mirror) { cbs.current.mirror(data); return; }
         if (writer?.id !== id) writer = { id, write: orderedWriter((d) => writeSession(id, d)) };
+        const ic = cbs.current.intercept;
+        if (tracker && ic) {
+          const done = tracker.feed(data);
+          if (done) {
+            setHint(null);
+            // La shell ya tiene la línea escrita: Ctrl+C la descarta y vuelve al prompt.
+            if (done.line !== null && ic.open(done.line)) { writer.write("\x03"); return; }
+          } else {
+            const line = tracker.current();
+            setHint(line === null ? null : ic.describe(line));
+          }
+        }
         writer.write(data);
       } else if (phase === "closed" && data === "\r") connectRef.current(); // Enter reconecta
     });
@@ -299,6 +337,12 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       className={`relative min-h-0 min-w-0 flex-1 bg-ink-950 ${focused ? (mirror ? "ring-2 ring-inset ring-amber-500/70" : "ring-1 ring-inset ring-brand-500/30") : ""}`}
       onMouseDown={onFocus}>
       <div ref={host} className="h-full w-full" />
+      {hint && !closed && (
+        <div data-testid="local-hint"
+          className={`pointer-events-none absolute bottom-3 left-3 right-3 mx-auto w-fit max-w-full truncate rounded-md border px-3 py-1.5 text-xs shadow-lg shadow-black/40 backdrop-blur ${hint.error ? "border-red-500/40 bg-red-950/80 text-red-200" : "border-brand-500/40 bg-ink-900/90 text-ink-200"}`}>
+          {hint.text}
+        </div>
+      )}
       {closed && (
         <div className="absolute bottom-4 right-4 flex items-center gap-3 rounded-lg border border-ink-700/80 bg-ink-900/90 px-3.5 py-2.5 text-sm shadow-xl shadow-black/50 backdrop-blur">
           <span className="text-ink-300">

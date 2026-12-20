@@ -24,6 +24,8 @@ pub enum Protocol {
     Ssh,
     Telnet,
     Serial,
+    /// Shell del propio equipo (PowerShell, cmd, bash…) en un PTY local.
+    Local,
 }
 
 impl Protocol {
@@ -32,6 +34,7 @@ impl Protocol {
             Self::Ssh => "ssh",
             Self::Telnet => "telnet",
             Self::Serial => "serial",
+            Self::Local => "local",
         }
     }
 }
