@@ -119,6 +119,10 @@ impl LiveSession {
         Some(t.remove(i).forward)
     }
 
+    pub fn tunnel_count(&self) -> usize {
+        self.tunnels.lock().map_or(0, |t| t.len())
+    }
+
     pub fn has_tunnel(&self, spec: &ForwardSpec) -> bool {
         self.tunnels
             .lock()
@@ -256,6 +260,43 @@ impl AppState {
             t.insert(id, flag.clone());
         }
         (id, flag)
+    }
+
+    /// Topes de uso según la licencia y la edición (Lite portable o instalable).
+    pub fn limits(&self) -> termx_license::Limits {
+        let lite = crate::edition::Edition::current() == crate::edition::Edition::Lite;
+        self.license.read().map_or(
+            termx_license::Limits::for_tier(termx_license::Tier::Free, lite),
+            |l| l.gate.limits(lite),
+        )
+    }
+
+    /// Túneles abiertos ahora, sumando todas las sesiones.
+    pub fn open_tunnels(&self) -> usize {
+        self.sessions
+            .read()
+            .map_or(0, |s| s.values().map(|l| l.tunnel_count()).sum())
+    }
+
+    /// Error `limitTunnels` si abrir `more` túneles más pasa del tope.
+    pub fn check_tunnels(&self, more: usize) -> Result<(), CmdError> {
+        match self.limits().tunnels {
+            Some(max) if self.open_tunnels() + more > max as usize => {
+                Err(CmdError::limit("limitTunnels", max))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Error `aiNotInPlan` si la IA no está en este plan (Lite portable sin licencia).
+    pub fn require_ai(&self, feature: Feature) -> Result<(), CmdError> {
+        if !self.limits().ai {
+            return Err(CmdError::new(
+                "aiNotInPlan",
+                "TermX Lite sin licencia no incluye la IA",
+            ));
+        }
+        self.require(feature)
     }
 
     /// Error `needsLicense` si el nivel actual no incluye `feature`.

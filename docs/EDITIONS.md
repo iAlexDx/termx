@@ -29,8 +29,20 @@ Cambiar la lista y recompilar basta: los comandos de Rust de una función fuera 
 caso de Telnet/serie, la opción de protocolo. Un nombre desconocido hace fallar los tests
 (`cargo test -p termx-desktop edition`), así que un error tipográfico no llega a una versión.
 
-Hoy Lite solo deja fuera el actualizador, que no tiene sentido sin instalador. **El recorte comercial
-definitivo (qué es Lite frente a Free/Pro) está pendiente de decidir**: se aplica editando esa lista.
+Lite solo deja fuera el actualizador, que no tiene sentido sin instalador. El recorte comercial no va
+en esa lista sino en los **topes por nivel** (`termx_license::Limits`), porque una licencia Pro los quita
+también en la versión portable:
+
+| Sin licencia de pago | Free (instalable) | Lite (portable) |
+|---|---|---|
+| Sesiones guardadas | Sin límite | 25 |
+| Snippets | Sin límite | 10 |
+| Túneles abiertos a la vez (todas las sesiones) | 3 | 0 |
+| IA local (explicar errores; el copiloto completo es Pro) | Sí | No |
+
+Con Pro o Enterprise no hay topes en ninguna edición. Los comandos responden `limitProfiles`,
+`limitSnippets`, `limitTunnels` (con el número en `limit`) o `aiNotInPlan`, y la UI los traduce.
+Una función de `editions.json` queda fuera de la edición aunque haya licencia.
 Si Lite deja fuera la IA, compilarla además con `--no-default-features --features lite` saca el crate
 `termx-ai` del binario (más pequeño).
 

@@ -111,6 +111,7 @@ pub struct TunnelError {
 /// Abre los túneles del perfil. Los que fallan (puerto ocupado, servidor que no
 /// permite reenvío) se informan sin cortar la sesión.
 pub async fn open_profile_tunnels(
+    state: &AppState,
     live: &LiveSession,
     specs: Vec<TunnelSpec>,
 ) -> (Vec<TunnelInfo>, Vec<TunnelError>) {
@@ -118,7 +119,10 @@ pub async fn open_profile_tunnels(
     if let Some(conn) = live.ssh() {
         for t in specs {
             let spec = to_forward(&t);
-            if let Err(error) = crate::edition::require(crate::edition::Capability::Tunnels) {
+            // Esta sesión aún no está en el estado: sus túneles se suman aparte.
+            let allowed = crate::edition::require(crate::edition::Capability::Tunnels)
+                .and_then(|()| state.check_tunnels(live.tunnel_count() + 1));
+            if let Err(error) = allowed {
                 errors.push(TunnelError {
                     tunnel: spec.describe(),
                     error,
@@ -168,6 +172,7 @@ pub async fn tunnel_add(
     if live.has_tunnel(&forward) {
         return Err(CmdError::new("exists", "ese túnel ya está abierto"));
     }
+    state.check_tunnels(1)?;
     let f = conn.forward(forward).await?;
     live.add_tunnel(f, false);
     Ok(list(&live))

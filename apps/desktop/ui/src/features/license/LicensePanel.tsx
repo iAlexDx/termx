@@ -5,6 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { BadgeCheck, Download, KeyRound, RefreshCw, RotateCw } from "lucide-react";
 import { Modal, btn, btnDanger, btnPrimary, formatBytes, input } from "../../components/ui";
 import { asCmdError } from "../../ipc/error";
+import { edition } from "../../ipc/edition";
 import {
   formatDay, licenseActivate, licenseActivateFile, licenseRemove, type LicenseStatus, type Tier,
 } from "../../ipc/license";
@@ -136,7 +137,7 @@ export function LicensePanel({ status, onStatus, update, onUpdate, onClose }: Pr
               </li>
             ))}
           </ul>
-          <p className="text-xs text-ink-500">{t("license.freeIncludes")}</p>
+          <p className="text-xs text-ink-500">{t(edition()?.edition === "lite" ? "license.liteIncludes" : "license.freeIncludes")}</p>
         </section>
 
         <section className="space-y-2 border-t border-ink-800 pt-4">

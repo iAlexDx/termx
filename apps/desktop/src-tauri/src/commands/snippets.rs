@@ -41,9 +41,17 @@ pub async fn snippet_save(
     id: Option<String>,
     snippet: SnippetInput,
 ) -> Result<Vec<Snippet>, CmdError> {
+    let max = state.limits().snippets;
     let (_, list) = mutate(&state, |s| match id.filter(|i| !i.is_empty()) {
         Some(id) => Ok(s.update(&id, snippet)?),
-        None => s.add(snippet).map(|_| ()).map_err(Into::into),
+        None => {
+            if let Some(max) = max
+                && s.list().len() >= max as usize
+            {
+                return Err(CmdError::limit("limitSnippets", max));
+            }
+            s.add(snippet).map(|_| ()).map_err(Into::into)
+        }
     })
     .await?;
     Ok(list)

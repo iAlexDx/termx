@@ -582,7 +582,7 @@ pub async fn open_session(
     let session = termx_session::open_target(target, opts, sink).await?;
     let info = session.info.clone();
     let live = Arc::new(LiveSession::new(session, profile_hint));
-    let (tunnels, tunnel_errors) = open_profile_tunnels(&live, tunnels).await;
+    let (tunnels, tunnel_errors) = open_profile_tunnels(&state, &live, tunnels).await;
     let id = state.insert(live);
     Ok(OpenedSession {
         id,

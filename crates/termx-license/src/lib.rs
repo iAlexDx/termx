@@ -72,7 +72,8 @@ impl std::str::FromStr for Tier {
 }
 
 /// Funciones que dependen del nivel. Lo que no aparece aquí (SSH, Telnet, serie, SFTP,
-/// pestañas, bóveda local y su exportación, fingerprinting, resaltado, snippets, túneles) es Free.
+/// pestañas, bóveda local y su exportación, fingerprinting, resaltado, snippets, túneles) es Free,
+/// con los topes de [`Limits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Feature {
@@ -80,29 +81,95 @@ pub enum Feature {
     MultiExec,
     /// Scripts Lua y Python contra una sesión.
     Scripting,
-    /// Copiloto de IA local.
+    /// IA local: explicar el último error de la consola. Free (no en Lite sin licencia).
+    AiExplain,
+    /// Copiloto de IA local completo (pedir comandos en lenguaje natural).
     AiCopilot,
-    /// Previstas para Enterprise (V2): se listan para que la UI las muestre.
+    /// Túneles sin tope (Free tiene [`Limits::tunnels`]).
+    UnlimitedTunnels,
+    /// Previstas (V2): se listan para que la UI las muestre.
+    /// Sincronizar la bóveda entre equipos con un archivo cifrado en una carpeta propia.
+    VaultSync,
     TeamVaults,
     Sso,
     SessionAudit,
+    /// Políticas centralizadas (apagar la IA, forzar ajustes).
+    Policies,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 6] = [
+    pub const ALL: [Feature; 10] = [
+        Feature::AiExplain,
         Feature::MultiExec,
         Feature::Scripting,
         Feature::AiCopilot,
+        Feature::UnlimitedTunnels,
+        Feature::VaultSync,
         Feature::TeamVaults,
         Feature::Sso,
         Feature::SessionAudit,
+        Feature::Policies,
     ];
 
     /// Nivel mínimo que la incluye.
     pub fn min_tier(self) -> Tier {
         match self {
-            Feature::MultiExec | Feature::Scripting | Feature::AiCopilot => Tier::Pro,
-            Feature::TeamVaults | Feature::Sso | Feature::SessionAudit => Tier::Enterprise,
+            Feature::AiExplain => Tier::Free,
+            Feature::MultiExec
+            | Feature::Scripting
+            | Feature::AiCopilot
+            | Feature::UnlimitedTunnels
+            | Feature::VaultSync => Tier::Pro,
+            Feature::TeamVaults | Feature::Sso | Feature::SessionAudit | Feature::Policies => {
+                Tier::Enterprise
+            }
+        }
+    }
+}
+
+/// Topes de uso sin licencia de pago. `None` = sin tope.
+///
+/// Free (instalable): hasta [`FREE_TUNNELS`] túneles abiertos a la vez. Lite (portable) sin
+/// licencia: hasta [`LITE_PROFILES`] sesiones guardadas y [`LITE_SNIPPETS`] snippets, sin túneles
+/// ni IA. Una licencia Pro o Enterprise quita todos los topes, también en Lite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    /// Sesiones guardadas (las carpetas no cuentan).
+    pub profiles: Option<u32>,
+    pub snippets: Option<u32>,
+    /// Túneles L/R/D abiertos a la vez, sumando todas las sesiones.
+    pub tunnels: Option<u32>,
+    /// IA local (explicar error y copiloto).
+    pub ai: bool,
+}
+
+pub const FREE_TUNNELS: u32 = 3;
+pub const LITE_PROFILES: u32 = 25;
+pub const LITE_SNIPPETS: u32 = 10;
+
+impl Limits {
+    pub const NONE: Limits = Limits {
+        profiles: None,
+        snippets: None,
+        tunnels: None,
+        ai: true,
+    };
+
+    /// Topes para un nivel en la edición instalable (`lite = false`) o en Lite portable.
+    pub fn for_tier(tier: Tier, lite: bool) -> Self {
+        match (tier, lite) {
+            (Tier::Pro | Tier::Enterprise, _) => Self::NONE,
+            (Tier::Free, false) => Limits {
+                tunnels: Some(FREE_TUNNELS),
+                ..Self::NONE
+            },
+            (Tier::Free, true) => Limits {
+                profiles: Some(LITE_PROFILES),
+                snippets: Some(LITE_SNIPPETS),
+                tunnels: Some(0),
+                ai: false,
+            },
         }
     }
 }
@@ -338,6 +405,15 @@ impl Gate {
 
     pub fn status(&self) -> Option<Status> {
         self.status
+    }
+
+    /// Topes de uso ahora; los complementos de la licencia (`UnlimitedTunnels`) también los quitan.
+    pub fn limits(&self, lite: bool) -> Limits {
+        let mut l = Limits::for_tier(self.tier(), lite);
+        if self.allows(Feature::UnlimitedTunnels) {
+            l.tunnels = None;
+        }
+        l
     }
 
     /// Funciones habilitadas ahora.
