@@ -82,20 +82,42 @@ interface Pane extends PaneState {
 
 /** Disposición de una pestaña dividida (hasta 4 paneles del mismo tamaño). */
 type Layout = "row" | "col" | "grid";
-/** Rectángulo (en %) de cada panel según su número y la disposición. */
-function paneRects(n: number, dir: Layout): { l: number; t: number; w: number; h: number }[] {
-  if (n <= 1) return [{ l: 0, t: 0, w: 100, h: 100 }];
-  if (dir === "grid" || n === 4) {
-    const q = [{ l: 0, t: 0, w: 50, h: 50 }, { l: 50, t: 0, w: 50, h: 50 }, { l: 0, t: 50, w: 50, h: 50 }, { l: 50, t: 50, w: 50, h: 50 }];
-    return n === 3 ? [q[0], q[1], { l: 0, t: 50, w: 100, h: 50 }] : n === 2 ? [{ l: 0, t: 0, w: 50, h: 100 }, { l: 50, t: 0, w: 50, h: 100 }] : q;
-  }
-  return Array.from({ length: n }, (_, i) => (dir === "row"
-    ? { l: (100 / n) * i, t: 0, w: 100 / n, h: 100 }
-    : { l: 0, t: (100 / n) * i, w: 100, h: 100 / n }));
+/** Fracciones guardadas si coinciden con el número de columnas/filas; si no, partes iguales. */
+const fracs = (f: number[] | undefined, k: number) => (f && f.length === k ? f : Array.from({ length: k }, () => 1 / k));
+const starts = (f: number[]) => f.map((_, i) => f.slice(0, i).reduce((a, x) => a + x, 0));
+/** Columnas y filas que tiene la disposición (para los separadores y las fracciones). */
+function layoutAxes(n: number, dir: Layout): { cols: number; rows: number } {
+  if (n <= 1) return { cols: 1, rows: 1 };
+  if (dir === "grid" || n === 4) return n === 2 ? { cols: 2, rows: 1 } : { cols: 2, rows: 2 };
+  return dir === "row" ? { cols: n, rows: 1 } : { cols: 1, rows: n };
 }
+/** Rectángulo (en %) de cada panel según su número, la disposición y las fracciones de la pestaña. */
+function paneRects(n: number, dir: Layout, colF?: number[], rowF?: number[]): { l: number; t: number; w: number; h: number }[] {
+  const ax = layoutAxes(n, dir);
+  const c = fracs(colF, ax.cols).map((x) => x * 100), r = fracs(rowF, ax.rows).map((x) => x * 100);
+  const cs = starts(c), rs = starts(r);
+  if (ax.cols === 2 && ax.rows === 2) {
+    const q = [{ l: 0, t: 0, w: c[0], h: r[0] }, { l: cs[1], t: 0, w: c[1], h: r[0] },
+      { l: 0, t: rs[1], w: c[0], h: r[1] }, { l: cs[1], t: rs[1], w: c[1], h: r[1] }];
+    return n === 3 ? [q[0], q[1], { l: 0, t: rs[1], w: 100, h: r[1] }] : q;
+  }
+  return Array.from({ length: n }, (_, i) => (ax.rows === 1
+    ? { l: cs[i], t: 0, w: c[i], h: 100 }
+    : { l: 0, t: rs[i], w: 100, h: r[i] }));
+}
+/** Separadores arrastrables entre paneles: eje, índice de la fracción y posición (en %). */
+function paneDividers(n: number, dir: Layout, colF?: number[], rowF?: number[]) {
+  const ax = layoutAxes(n, dir);
+  const c = fracs(colF, ax.cols).map((x) => x * 100), r = fracs(rowF, ax.rows).map((x) => x * 100);
+  const out: { axis: "cols" | "rows"; i: number; pos: number; from: number; to: number }[] = [];
+  starts(c).slice(1).forEach((pos, k) => out.push({ axis: "cols", i: k, pos, from: 0, to: n === 3 && ax.rows === 2 ? r[0] : 100 }));
+  starts(r).slice(1).forEach((pos, k) => out.push({ axis: "rows", i: k, pos, from: 0, to: 100 }));
+  return out;
+}
+const MIN_FRAC = 0.12;
 
 type Tab =
-  | { key: number; kind: "term"; panes: Pane[]; dir: Layout; focus: number }
+  | { key: number; kind: "term"; panes: Pane[]; dir: Layout; focus: number; cols?: number[]; rows?: number[] }
   /** Formulario "Nueva conexión" (o la línea de comando, según Ajustes › Pestaña nueva). */
   | { key: number; kind: "connect"; command?: string; asForm?: boolean }
   /** Transferencias sin terminal (SFTP), al estilo FileZilla. */
@@ -124,6 +146,9 @@ export function App() {
   const [view, setView] = useState<View>("sessions");
   const [dock, setDock] = useState<Dock | null>(null);
   const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Panel que se arrastra por su cabecera (`on` tras moverse unos píxeles) y panel de destino. */
+  const [paneDrag, setPaneDrag] = useState<{ key: number; over: number | null; on: boolean } | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
   /** × de una pestaña dividida: separar en pestañas (por defecto) o cerrar todas sus sesiones. */
   const [closeMenu, setCloseMenu] = useState<{ x: number; y: number; tabKey: number; n: number } | null>(null);
   // Alto de la ventana: limita el panel inferior (alto - 260 px) al encoger la ventana.
@@ -427,6 +452,66 @@ export function App() {
   /** Paneles que pueden entrar en la vista dividida activa: sesiones abiertas en otras pestañas. */
   const freePanes = () => (activeTerm ? termPanes.filter((x) => !x.empty && !activeTerm.panes.includes(x)) : []);
   const freeSlots = () => freePanes().length - (activeTerm?.panes.filter((x) => x.empty).length ?? 0);
+  /** Arrastrar un panel por su cabecera y soltarlo sobre otro de la misma pestaña los intercambia. */
+  const startPaneDrag = (e: React.MouseEvent, tabKey: number, key: number) => {
+    if (e.button !== 0) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    let state = { key, over: null as number | null, on: false };
+    const move = (ev: MouseEvent) => {
+      if (!state.on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      const el = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>("[data-pane-key]");
+      const over = el && Number(el.dataset.tabKey) === tabKey ? Number(el.dataset.paneKey) : null;
+      state = { key, over, on: true };
+      setPaneDrag(state);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.style.cursor = "";
+      if (state.on && state.over !== null && state.over !== key) {
+        const other = state.over;
+        setTabs((ts) => ts.map((t) => {
+          if (t.key !== tabKey || t.kind !== "term") return t;
+          const a = t.panes.findIndex((p) => p.key === key), b = t.panes.findIndex((p) => p.key === other);
+          if (a < 0 || b < 0) return t;
+          const panes = [...t.panes];
+          [panes[a], panes[b]] = [panes[b], panes[a]];
+          return { ...t, panes };
+        }));
+      }
+      setPaneDrag(null);
+    };
+    document.body.style.cursor = "grabbing";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  /** Separador entre paneles: reparte el espacio de los dos vecinos (mínimo 12 % cada uno). */
+  const startDividerDrag = (e: React.MouseEvent, tab: TermTab, axis: "cols" | "rows", i: number) => {
+    e.preventDefault();
+    const box = mainRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const ax = layoutAxes(tab.panes.length, tab.dir);
+    const f0 = fracs(tab[axis], axis === "cols" ? ax.cols : ax.rows);
+    const p0 = axis === "cols" ? e.clientX : e.clientY;
+    const size = axis === "cols" ? box.width : box.height;
+    const move = (ev: MouseEvent) => {
+      const d = ((axis === "cols" ? ev.clientX : ev.clientY) - p0) / size;
+      const pair = f0[i] + f0[i + 1];
+      const a = Math.min(pair - MIN_FRAC, Math.max(MIN_FRAC, f0[i] + d));
+      const f = [...f0];
+      f[i] = a;
+      f[i + 1] = pair - a;
+      setTabs((ts) => ts.map((x) => (x.key === tab.key && x.kind === "term" ? { ...x, [axis]: f } : x)));
+    };
+    const up = () => {
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    document.body.style.cursor = axis === "cols" ? "col-resize" : "row-resize";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   /** Divide la pestaña activa: añade un panel vacío (con 4 paneles, cuadrícula 2×2). */
   const split = (dir: "row" | "col") => {
     if (!activeTerm || activeTerm.panes.length >= MAX_PANES) return;
@@ -902,7 +987,7 @@ export function App() {
             )}
 
             <div className="flex min-h-0 flex-1">
-              <main className="relative min-h-0 min-w-0 flex-1 bg-ink-950">
+              <main ref={mainRef} className="relative min-h-0 min-w-0 flex-1 bg-ink-950">
                 {tabs.length === 0 && (
                   <div className="grid h-full place-items-center" data-testid="empty">
                     <div className="max-w-sm text-center">
@@ -955,18 +1040,21 @@ export function App() {
                     o sacarlos de la vista dividida no los vuelve a montar (no reconecta). */}
                 {tabs.flatMap((t) => (t.kind !== "term" ? [] : t.panes.map((p, i) => {
                   const on = active === t.key;
-                  const r = paneRects(t.panes.length, t.dir)[i];
+                  const r = paneRects(t.panes.length, t.dir, t.cols, t.rows)[i];
+                  const isDragged = paneDrag?.on && paneDrag.key === p.key;
+                  const isTarget = paneDrag?.on && paneDrag.over === p.key && paneDrag.key !== p.key;
                   const split_ = t.panes.length > 1;
                   const focused = t.focus === p.key;
                   const focus = () => setTabs((ts) => ts.map((x) => (x.key === t.key && x.kind === "term" ? { ...x, focus: p.key } : x)));
                   const vendorName = p.fingerprint && p.fingerprint.vendor !== "unknown" ? VENDOR_NAMES[p.fingerprint.vendor] : "";
                   return (
-                    <div key={p.key} data-testid="pane" data-empty={p.empty ? "1" : undefined}
-                      className={`absolute flex-col ${on ? "flex" : "hidden"} ${r.l > 0 ? "border-l border-ink-800" : ""} ${r.t > 0 ? "border-t border-ink-800" : ""}`}
+                    <div key={p.key} data-testid="pane" data-empty={p.empty ? "1" : undefined} data-pane-key={p.key} data-tab-key={t.key}
+                      className={`absolute flex-col ${on ? "flex" : "hidden"} ${r.l > 0 ? "border-l border-ink-800" : ""} ${r.t > 0 ? "border-t border-ink-800" : ""} ${isDragged ? "opacity-40" : ""} ${isTarget ? "z-10 outline outline-2 -outline-offset-2 outline-brand-500" : ""}`}
                       style={{ left: `${r.l}%`, top: `${r.t}%`, width: `${r.w}%`, height: `${r.h}%` }}>
                       {split_ && (
-                        <div onMouseDown={focus} data-testid="pane-header"
-                          className={`flex h-[26px] shrink-0 items-center gap-2 border-b border-ink-800 bg-ink-900 pl-2.5 pr-1 text-xs ${focused ? "text-ink-100 shadow-[inset_0_2px_0_var(--color-brand-500)]" : "text-ink-400"}`}>
+                        <div onMouseDown={(e) => { focus(); if (!(e.target as HTMLElement).closest("button")) startPaneDrag(e, t.key, p.key); }}
+                          data-testid="pane-header" title={tr("split.dragTip")}
+                          className={`flex h-[26px] shrink-0 cursor-grab items-center gap-2 border-b border-ink-800 bg-ink-900 pl-2.5 pr-1 text-xs active:cursor-grabbing ${focused ? "text-ink-100 shadow-[inset_0_2px_0_var(--color-brand-500)]" : "text-ink-400"}`}>
                           <span className={`h-2 w-2 shrink-0 rounded-full ${p.empty ? "border border-ink-500" : p.connecting ? "animate-pulse bg-brand-400" : p.closed ? "bg-red-500" : "bg-emerald-400"}`} />
                           <span className="min-w-0 truncate font-medium">{p.empty ? tr("split.empty") : (p.fingerprint?.hostname ?? p.name)}</span>
                           {vendorName && !p.closed && <span className="shrink-0 text-[11px] text-ink-500">{vendorName}</span>}
@@ -985,7 +1073,7 @@ export function App() {
                             open={termPanes.filter((x) => !x.empty && !t.panes.includes(x)).map((x) => ({ key: x.key, name: x.fingerprint?.hostname ?? x.name, up: !x.closed, host: paneHost(x) }))}
                             onMove={(k) => fillPane(t.key, p.key, k)} />
                         ) : (
-                          <TerminalPane key={p.epoch} target={p.target} autoReconnect={p.autoReconnect}
+                          <TerminalPane key={p.epoch} target={p.target} name={p.fingerprint?.hostname ?? p.name} autoReconnect={p.autoReconnect}
                             active={on} focused={focused}
                             onFocus={focus}
                             onState={(patch) => onPaneState(t.key, p, patch)}
@@ -997,6 +1085,16 @@ export function App() {
                     </div>
                   );
                 })))}
+                {activeTerm && activeTerm.panes.length > 1 && paneDividers(activeTerm.panes.length, activeTerm.dir, activeTerm.cols, activeTerm.rows).map((d) => (
+                  <div key={`${d.axis}${d.i}`} data-testid="pane-divider" data-axis={d.axis} aria-hidden
+                    title={tr("split.resizeTip")}
+                    onMouseDown={(e) => startDividerDrag(e, activeTerm, d.axis, d.i)}
+                    onDoubleClick={() => setTabs((ts) => ts.map((x) => (x.key === activeTerm.key && x.kind === "term" ? { ...x, [d.axis]: undefined } : x)))}
+                    className={`absolute z-20 transition-colors hover:bg-brand-500/60 ${d.axis === "cols" ? "w-1.5 -translate-x-1/2 cursor-col-resize" : "h-1.5 -translate-y-1/2 cursor-row-resize"}`}
+                    style={d.axis === "cols"
+                      ? { left: `${d.pos}%`, top: `${d.from}%`, height: `${d.to - d.from}%` }
+                      : { top: `${d.pos}%`, left: `${d.from}%`, width: `${d.to - d.from}%` }} />
+                ))}
                 {ai?.enabled && live && (
                   <button onClick={explainError} data-testid="explain-float"
                     className="absolute right-4 top-3 z-10 flex items-center gap-1.5 rounded-full border border-brand-500/40 bg-ink-900/90 px-3 py-1 text-xs text-brand-200 shadow-lg shadow-black/40 backdrop-blur transition-colors hover:bg-brand-600 hover:text-white">

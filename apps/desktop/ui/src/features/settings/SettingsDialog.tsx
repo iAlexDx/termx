@@ -18,7 +18,7 @@ import type { AiStatus } from "../../ipc/ai";
 import type { LicenseStatus } from "../../ipc/license";
 import { updateSetAuto, updateStatus, type UpdateInfo, type UpdateStatus } from "../../ipc/updates";
 import { hasCap } from "../../ipc/edition";
-import { CURSOR_STYLES, FONT_SIZE, SCROLLBACK, UI_DEFAULTS, useUiSettings, type UiSettings } from "./uiSettings";
+import { CURSOR_STYLES, FONT_SIZE, PASTE_LINES, SCROLLBACK, UI_DEFAULTS, useUiSettings, type UiSettings } from "./uiSettings";
 import { SHORTCUT_LIST } from "../../app/shortcuts";
 
 const AiSettingsPanel = lazy(() => import("../ai/AiSettingsPanel"));
@@ -288,7 +288,12 @@ function TerminalSection() {
       <Row label={t("settings.pasteConfirm")} hint={t("settings.pasteConfirmHint")}>
         <Switch on={ui.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} label={t("settings.pasteConfirm")} />
       </Row>
-      <ResetButton keys={["fontSize", "cursorStyle", "cursorBlink", "scrollback", "copyOnSelect", "rightClickPaste", "pasteConfirm"]} />
+      <Row label={t("settings.pasteConfirmLines")} hint={t("settings.pasteConfirmLinesHint")}>
+        <input type="number" className={`${field} w-20`} min={PASTE_LINES.min} max={PASTE_LINES.max} value={ui.pasteConfirmLines}
+          disabled={!ui.pasteConfirm} aria-label={t("settings.pasteConfirmLines")} data-testid="set-pasteLines"
+          onChange={(e) => set({ pasteConfirmLines: Number(e.target.value) })} />
+      </Row>
+      <ResetButton keys={["fontSize", "cursorStyle", "cursorBlink", "scrollback", "copyOnSelect", "rightClickPaste", "pasteConfirm", "pasteConfirmLines"]} />
     </div>
   );
 }

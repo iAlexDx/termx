@@ -11,6 +11,8 @@ test("pegar una línea (con o sin Enter final) no pide confirmación", () => {
 test("varias líneas o mucho texto piden confirmación", () => {
   assert.equal(pasteNeedsConfirm("conf t\ninterface Gi0/1\n"), true);
   assert.equal(pasteLines("a\r\nb\rc"), 3);
-  assert.equal(pasteNeedsConfirm("x".repeat(501)), true);
-  assert.equal(pasteNeedsConfirm("x".repeat(500)), false);
+  assert.equal(pasteNeedsConfirm("x".repeat(201)), true);
+  assert.equal(pasteNeedsConfirm("x".repeat(200)), false);
+  assert.equal(pasteNeedsConfirm("a\nb\nc", 4), false);
+  assert.equal(pasteNeedsConfirm("a\nb\nc\nd", 4), true);
 });

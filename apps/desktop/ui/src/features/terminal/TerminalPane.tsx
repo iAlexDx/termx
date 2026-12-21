@@ -12,7 +12,7 @@ import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import { useTheme } from "../theme/ThemeProvider";
 import { LineTracker } from "../newtab/commandLine";
-import { getUiSettings, pasteLines, pasteNeedsConfirm, useUiSettings } from "../settings/uiSettings";
+import { getUiSettings, setUiSettings, pasteLines, pasteNeedsConfirm, useUiSettings } from "../settings/uiSettings";
 import { Modal, btn, btnPrimary } from "../../components/ui";
 
 export interface PaneState {
@@ -29,6 +29,8 @@ export interface PaneState {
 
 interface Props {
   target: Target;
+  /** Nombre de la sesión (diálogo de confirmación al pegar). */
+  name?: string;
   /** Reconectar solo si la conexión se pierde (no tras `exit`). */
   autoReconnect: boolean;
   active: boolean;
@@ -66,7 +68,7 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
 const TERMINAL_FONT = "'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace";
 
 
-export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
+export function TerminalPane({ target, name, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
   const dialogs = useDialogs();
   const t = useT();
   const { def: themeDef } = useTheme();
@@ -76,6 +78,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   const termRef = useRef<Terminal | null>(null);
   /** Texto que espera confirmación antes de pegarse (Ajustes › Terminal). */
   const [pasteAsk, setPasteAsk] = useState<string | null>(null);
+  const [pasteNever, setPasteNever] = useState(false);
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
@@ -315,12 +318,12 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
     // Pegar mucho texto (o varias líneas) pide confirmación mostrando lo que se va a pegar,
     // como MobaXterm. Se intercepta antes de que el evento llegue a xterm.js.
     const pasteOrAsk = (text: string) => {
-      if (uiRef.current.pasteConfirm && pasteNeedsConfirm(text)) setPasteAsk(text);
+      if (uiRef.current.pasteConfirm && pasteNeedsConfirm(text, uiRef.current.pasteConfirmLines)) setPasteAsk(text);
       else term.paste(text);
     };
     const onPaste = (e: ClipboardEvent) => {
       const text = e.clipboardData?.getData("text/plain") ?? "";
-      if (!text || !uiRef.current.pasteConfirm || !pasteNeedsConfirm(text)) return;
+      if (!text || !uiRef.current.pasteConfirm || !pasteNeedsConfirm(text, uiRef.current.pasteConfirmLines)) return;
       e.preventDefault();
       e.stopPropagation();
       setPasteAsk(text);
@@ -405,14 +408,24 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
         </div>
       )}
       {pasteAsk !== null && (
-        <Modal title={t("paste.title")} onClose={() => { setPasteAsk(null); termRef.current?.focus(); }} wide>
+        <Modal title={t("paste.title", { lines: pasteLines(pasteAsk), session: name ?? "" })} onClose={() => { setPasteAsk(null); termRef.current?.focus(); }} wide>
           <div className="space-y-3 text-sm" data-testid="paste-confirm">
-            <p className="text-ink-300">{t("paste.body", { lines: pasteLines(pasteAsk), chars: pasteAsk.length })}</p>
+            <p className="text-ink-300">{t("paste.body", { chars: pasteAsk.length })}</p>
             <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-ink-800 bg-ink-950 p-3 font-mono text-xs leading-5 text-ink-100">{pasteAsk}</pre>
-            <div className="flex justify-end gap-2">
+            <div className="flex items-center justify-end gap-2">
+              <label className="mr-auto flex items-center gap-2 text-xs text-ink-400">
+                <input type="checkbox" checked={pasteNever} onChange={(e) => setPasteNever(e.target.checked)} data-testid="paste-never" />
+                {t("paste.never")}
+              </label>
               <button className={btn} onClick={() => { setPasteAsk(null); termRef.current?.focus(); }}>{t("common.cancel")}</button>
               <button className={btnPrimary} autoFocus data-testid="paste-ok"
-                onClick={() => { const text = pasteAsk; setPasteAsk(null); termRef.current?.paste(text); termRef.current?.focus(); }}>
+                onClick={() => {
+                  const text = pasteAsk;
+                  setPasteAsk(null);
+                  if (pasteNever) setUiSettings({ pasteConfirm: false });
+                  termRef.current?.paste(text);
+                  termRef.current?.focus();
+                }}>
                 {t("paste.ok")}
               </button>
             </div>

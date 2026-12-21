@@ -15,6 +15,8 @@ export interface UiSettings {
   rightClickPaste: boolean;
   /** Pedir confirmación (mostrando el texto) antes de pegar varias líneas o mucho texto. */
   pasteConfirm: boolean;
+  /** Desde cuántas líneas se pide confirmación (también con más de PASTE_CONFIRM_CHARS caracteres). */
+  pasteConfirmLines: number;
   /** Conexión: si la sesión no tiene nombre propio, se usa el hostname del prompt. */
   autoName: boolean;
   /** Apariencia */
@@ -34,8 +36,9 @@ export const UI_DEFAULTS: UiSettings = {
   cursorBlink: true,
   scrollback: 10_000,
   copyOnSelect: false,
-  rightClickPaste: false,
+  rightClickPaste: true,
   pasteConfirm: true,
+  pasteConfirmLines: 2,
   autoName: true,
   showHost: false,
   showLegend: true,
@@ -45,10 +48,11 @@ export const UI_DEFAULTS: UiSettings = {
 };
 
 /** Lo que se considera "mucho" al pegar: más de una línea o más de estos caracteres. */
-export const PASTE_CONFIRM_CHARS = 500;
+export const PASTE_CONFIRM_CHARS = 200;
+export const PASTE_LINES = { min: 2, max: 100 };
 /** Líneas que se pegarían (un salto de línea final no cuenta como línea más). */
 export const pasteLines = (text: string) => text.replace(/(\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/).length;
-export const pasteNeedsConfirm = (text: string) => pasteLines(text) > 1 || text.length > PASTE_CONFIRM_CHARS;
+export const pasteNeedsConfirm = (text: string, minLines = 2) => pasteLines(text) >= minLines || text.length > PASTE_CONFIRM_CHARS;
 
 export const FONT_SIZE = { min: 10, max: 22 };
 export const SCROLLBACK = { min: 1_000, max: 200_000 };
@@ -64,6 +68,7 @@ const clamp = (v: unknown, lo: number, hi: number, def: number) =>
 export function sanitize(raw: Partial<UiSettings> | null): UiSettings {
   const s = { ...UI_DEFAULTS, ...(raw ?? {}) };
   s.fontSize = clamp(s.fontSize, FONT_SIZE.min, FONT_SIZE.max, UI_DEFAULTS.fontSize);
+  s.pasteConfirmLines = clamp(s.pasteConfirmLines, PASTE_LINES.min, PASTE_LINES.max, UI_DEFAULTS.pasteConfirmLines);
   s.scrollback = clamp(s.scrollback, SCROLLBACK.min, SCROLLBACK.max, UI_DEFAULTS.scrollback);
   s.sidebarWidth = clamp(s.sidebarWidth, SIDEBAR.min, SIDEBAR.max, UI_DEFAULTS.sidebarWidth);
   s.dockHeight = clamp(s.dockHeight, DOCK.min, DOCK.max, UI_DEFAULTS.dockHeight);

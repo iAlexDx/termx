@@ -231,6 +231,30 @@ try {
   await waitFind(() => xp(`//nav//*[@data-testid="tab"][contains(., "+1 · dividida")]`));
   await sleep(800);
   await shot("ui-03d-dividida");
+  // Paneles que se mueven: arrastrar la cabecera del primero sobre el segundo los intercambia.
+  const headerNames = () => exec(`return [...document.querySelectorAll('[data-testid="pane"]:not(.hidden) [data-testid="pane-header"] .font-medium')].map((x) => x.textContent)`);
+  const before = await headerNames();
+  const dragFirstOntoSecond = () => exec(`const hs = document.querySelectorAll('[data-testid="pane"]:not(.hidden) [data-testid="pane-header"]');
+    const a = hs[0].getBoundingClientRect(), b = hs[1].parentElement.getBoundingClientRect();
+    hs[0].querySelector(".font-medium").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: a.left + 60, clientY: a.top + 10 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX: b.left + b.width / 2 + 2, clientY: b.top + b.height / 2 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }));`);
+  await dragFirstOntoSecond();
+  await waitTrue(async () => JSON.stringify(await headerNames()) === JSON.stringify([...before].reverse()), "los paneles no se intercambiaron");
+  // Separador: arrastrarlo cambia el ancho (mínimo 12 %); doble clic los deja iguales.
+  const firstW = () => exec(`return Math.round([...document.querySelectorAll('[data-testid="pane"]')].filter((x) => !x.classList.contains("hidden"))[0].getBoundingClientRect().width)`);
+  const w0 = await firstW();
+  await exec(`const d = document.querySelector('[data-testid="pane-divider"]'); const r = d.getBoundingClientRect();
+    d.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: r.left, clientY: r.top + 50 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX: r.left + 5000, clientY: r.top + 50 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { clientX: r.left + 5000, clientY: r.top + 50 }));`);
+  await waitTrue(async () => (await firstW()) > w0 * 1.5, "el separador no cambió el tamaño");
+  await shot("ui-03g-separador");
+  await exec(`document.querySelector('[data-testid="pane-divider"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+  await waitTrue(async () => Math.abs((await firstW()) - w0) <= 2, "el doble clic no igualó los paneles");
+  await dragFirstOntoSecond();
+  await waitTrue(async () => JSON.stringify(await headerNames()) === JSON.stringify(before), "no volvieron a su sitio");
   // La × de la pestaña dividida abre un menú: Separar en pestañas (por defecto).
   await exec(`document.querySelector('nav [data-testid="tab"][aria-selected="true"] [data-testid="tab-close"]').click()`);
   await click(await waitFind(() => css('[data-close="separate"]')));
