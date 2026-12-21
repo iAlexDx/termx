@@ -1,8 +1,8 @@
-// Scripts (Pro) en la barra lateral: Lua embebido o Python del sistema contra la sesión enfocada
+// Scripts (Pro) en el panel bajo la terminal: Lua embebido o Python del sistema contra la sesión enfocada
 // (o contra todas las marcadas si Multi-Exec está activo). El script escribe en el equipo igual que
 // el teclado; su registro sale abajo, fijo, no en la terminal.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Play, Plus, Save, Square, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Play, Plus, Save, Square, Trash2 } from "lucide-react";
 import { btn, btnPrimary } from "../../components/ui";
 import { asCmdError } from "../../ipc/error";
 import {
@@ -27,7 +27,6 @@ interface Props {
   multi: boolean;
   allowed: boolean;
   onUpgrade: () => void;
-  onClose: () => void;
 }
 
 const LINE_STYLE: Record<Line["kind"], string> = {
@@ -50,7 +49,7 @@ export function scriptDescription(source: string): string {
   return "";
 }
 
-export function ScriptsPanel({ targets, multi, allowed, onUpgrade, onClose }: Props) {
+export function ScriptsPanel({ targets, multi, allowed, onUpgrade }: Props) {
   const t = useT();
   const dialogs = useDialogs();
   const [files, setFiles] = useState<ScriptFile[]>([]);
@@ -144,45 +143,42 @@ export function ScriptsPanel({ targets, multi, allowed, onUpgrade, onClose }: Pr
     : t("scripts.runIn", { session: targets[0].name });
 
   return (
-    <div aria-label={t("scripts.title")} data-testid="scripts-panel" className="flex min-h-0 w-full flex-1 flex-col text-[13px]">
-      <div className="flex h-10 shrink-0 items-center justify-between pl-4 pr-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-        <span>{t("scripts.title")}</span>
-        <button onClick={onClose} aria-label={t("ui.collapse")} title={t("ui.collapse")}
-          className="grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-ink-800 hover:text-ink-200"><X size={14} aria-hidden /></button>
-      </div>
-      <p className="px-4 pb-2 text-xs leading-5 text-ink-400">{t("scripts.intro")}</p>
-      {!allowed && (
-        <div className="mx-3 mb-2 space-y-2 rounded-md border border-brand-500/30 bg-brand-500/5 p-3" data-testid="needs-pro">
-          <p className="text-ink-200">{t("license.needsPro", { feature: t("license.feature.scripting") })}</p>
-          <button className={btnPrimary} onClick={onUpgrade}>{t("license.seePlans")}</button>
-        </div>
-      )}
-      <div className="min-h-0 flex-[3] overflow-auto px-2" data-testid="script-list">
+    <div aria-label={t("scripts.title")} data-testid="scripts-panel" className="flex min-h-0 flex-1 text-[13px]">
+      <div className="grid min-h-0 min-w-0 flex-1 content-start gap-2 overflow-y-auto p-2" data-testid="script-list"
+        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))" }}>
+        {!allowed && (
+          <div className="col-span-full flex items-center gap-3 rounded-md border border-brand-500/30 bg-brand-500/5 px-3 py-2" data-testid="needs-pro">
+            <p className="flex-1 text-ink-200">{t("license.needsPro", { feature: t("license.feature.scripting") })}</p>
+            <button className={btnPrimary} onClick={onUpgrade}>{t("license.seePlans")}</button>
+          </div>
+        )}
+        {error && <p className="col-span-full text-xs text-red-400">{error}</p>}
         {files.map((f) => {
           const running = (runs[f.name] ?? []).length > 0;
           const expanded = open === f.name;
           const noPy = f.language === "python" && python === null;
           return (
-            <div key={f.name} data-script={f.name} className="mb-1.5 rounded-md border border-ink-800/80 bg-ink-950/40 p-2.5">
+            <div key={f.name} data-script={f.name} className={`flex flex-col rounded-md border bg-ink-950 px-2.5 py-2 ${expanded ? "col-span-full" : ""} ${running ? "border-brand-500/60" : "border-ink-800/80"}`}>
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-medium text-ink-100">{f.name}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-ink-100">{f.name}</span>
                 <span className={`rounded px-1.5 py-px text-[10px] font-semibold uppercase ${f.language === "lua" ? "bg-brand-500/15 text-brand-300" : "bg-amber-500/15 text-amber-300"}`}>
                   {f.language === "lua" ? "Lua" : "Python"}
                 </span>
                 <button onClick={() => void remove(f.name)} title={t("common.delete")} aria-label={t("common.delete")}
                   className="grid h-6 w-6 place-items-center rounded text-ink-500 hover:bg-ink-800 hover:text-red-300"><Trash2 size={13} aria-hidden /></button>
               </div>
-              <p className="mt-0.5 line-clamp-2 text-xs text-ink-400">
+              <p className="mt-1 line-clamp-2 flex-1 text-[11px] text-ink-400">
                 {scriptDescription(sources[f.name] ?? "") || (f.language === "lua" ? t("scripts.luaInfo") : python ?? t("scripts.noPython"))}
               </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <div className="mt-2 flex items-center gap-1.5">
                 <button className={btn} onClick={() => void toggleCode(f.name)} aria-expanded={expanded} data-testid="script-code">
-                  {expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}{t("scripts.viewCode")}
+                  {expanded ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}{expanded ? t("scripts.hideCode") : t("scripts.viewCode")}
                 </button>
+                <span className="flex-1" />
                 {running ? (
                   <button className={btn} onClick={() => stop(f.name)} data-testid="script-cancel"><Square size={13} aria-hidden />{t("scripts.cancel")}</button>
                 ) : (
-                  <button className={`${btnPrimary} min-w-0`} onClick={() => void start(f.name)} data-testid="script-run"
+                  <button className={`${btnPrimary} min-w-0 max-w-[60%]`} onClick={() => void start(f.name)} data-testid="script-run"
                     disabled={!targets.length || !allowed || noPy} title={noPy ? t("scripts.noPython") : runLabel}>
                     <Play size={13} aria-hidden /><span className="truncate">{runLabel}</span>
                   </button>
@@ -201,26 +197,26 @@ export function ScriptsPanel({ targets, multi, allowed, onUpgrade, onClose }: Pr
                         requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = a + 2; });
                       }
                     }}
-                    className="h-48 w-full resize-y rounded border border-ink-800 bg-ink-950 px-2 py-1.5 font-mono text-[12px] leading-5 text-ink-100 outline-none focus:border-brand-500/60" />
+                    className="h-40 w-full resize-y rounded border border-ink-800 bg-ink-950 px-2 py-1.5 font-mono text-[12px] leading-5 text-ink-100 outline-none focus:border-brand-500/60" />
                   <button className={btn} onClick={() => void save()} disabled={!dirty}><Save size={13} aria-hidden />{t("common.save")}</button>
                 </div>
               )}
             </div>
           );
         })}
-        <button onClick={() => void create()} data-testid="script-new"
-          className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-ink-700 px-3 py-2 text-xs text-ink-400 hover:border-brand-500/60 hover:text-brand-200">
+        <button onClick={() => void create()} data-testid="script-new" title={t("scripts.intro")}
+          className="flex min-h-16 items-center justify-center gap-1.5 rounded-md border border-dashed border-ink-700 px-3 py-2 text-xs text-ink-300 transition-colors hover:border-brand-500/60 hover:text-brand-200">
           <Plus size={13} aria-hidden />{t("scripts.newBtn")}
         </button>
       </div>
-      {error && <p className="px-3 py-1 text-xs text-red-400">{error}</p>}
-      <div className="flex min-h-0 flex-[2] flex-col border-t border-ink-800/80">
-        <div className="flex h-8 shrink-0 items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-          <span>{t("scripts.log")}</span>
-          {lines.length > 0 && <button onClick={() => setLines([])} className="normal-case tracking-normal hover:text-ink-200">{t("scripts.clear")}</button>}
+      <div className="flex min-h-0 w-[38%] shrink-0 flex-col border-l border-ink-800/80 bg-ink-950">
+        <div className="flex h-[30px] shrink-0 items-center gap-2 px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-400">
+          <span className="flex-1">{t("scripts.log")}</span>
+          <span className="truncate font-medium normal-case tracking-normal">{targets.length ? targets.map((x) => x.name).join(", ") : ""}</span>
+          {lines.length > 0 && <button onClick={() => setLines([])} className="font-medium normal-case tracking-normal hover:text-ink-200">{t("scripts.clear")}</button>}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-ink-950/60 px-3 py-2 font-mono text-xs leading-5" data-testid="script-log">
-          {lines.length === 0 && <div className="text-ink-600">{t("scripts.logEmpty")}</div>}
+        <div className="min-h-0 flex-1 overflow-auto px-2.5 pb-2 font-mono text-[11px] leading-[1.55]" data-testid="script-log">
+          {lines.length === 0 && <div className="font-sans text-ink-500">{t("scripts.logEmpty")}</div>}
           {lines.map((l, i) => <div key={i} className={`whitespace-pre-wrap ${LINE_STYLE[l.kind]}`}>{l.text}</div>)}
           <div ref={logEnd} />
         </div>

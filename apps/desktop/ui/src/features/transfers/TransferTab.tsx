@@ -20,9 +20,15 @@ export interface TransferState {
   connectedTo: string | null;
 }
 
+/** Datos con que se abre la pestaña (desde el panel SFTP de una sesión). */
+export interface TransferInit { site?: string; host?: string; user?: string; port?: number }
+
 interface Props {
   nodes: ProfileNode[];
   onState: (s: TransferState) => void;
+  init?: TransferInit;
+  /** Cambia cuando se vuelve a pedir la misma pestaña con otros datos. */
+  initN?: number;
 }
 
 interface QueueItem {
@@ -49,7 +55,7 @@ const parentLocal = (path: string) => {
   return /^[A-Za-z]:$/.test(parent) ? `${parent}\\` : parent;
 };
 
-export function TransferTab({ nodes, onState }: Props) {
+export function TransferTab({ nodes, onState, init, initN }: Props) {
   const { t, lang } = useI18n();
   const dialogs = useDialogs();
   const sites = nodes.filter((n) => n.kind === "session" && (n.settings.protocol ?? "ssh") === "ssh");
@@ -90,6 +96,13 @@ export function TransferTab({ nodes, onState }: Props) {
   }, [fail]);
 
   useEffect(() => { void loadLocal(null); }, [loadLocal]);
+  // Prellenado: sitio guardado o servidor/usuario/puerto de la sesión desde la que se abrió.
+  useEffect(() => {
+    if (!init || sid.current !== null) return;
+    if (init.site) { pickSite(init.site); return; }
+    setSite(""); setHost(init.host ?? ""); setUser(init.user ?? ""); setPort(init.port ?? 22); setPassword("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [init, initN]);
   // Al cerrar la pestaña se cierra también la sesión SSH oculta.
   useEffect(() => () => { if (sid.current !== null) void closeSession(sid.current); }, []);
 

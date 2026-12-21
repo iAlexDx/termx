@@ -1,3 +1,4 @@
+import { shortcutHint } from "../../app/shortcuts";
 import { ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import { useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { profileDelete, profileDuplicate, profileMove, profileUpdate, type ProfileNode } from "../../ipc/profiles";
@@ -23,6 +24,8 @@ interface Props {
   /** Fabricante detectado en la última conexión (por id de perfil). */
   vendors: Record<string, string>;
   onConnect: (id: string) => void;
+  /** Conecta y abre el panel SFTP bajo la terminal (solo sesiones SSH). */
+  onOpenSftp?: (id: string) => void;
   /** Carpeta: abre todas sus sesiones (y las de sus subcarpetas); `multi` = además Multi-Exec. */
   onConnectAll: (ids: string[], multi: boolean) => void;
   onEdit: (req: EditRequest) => void;
@@ -60,7 +63,7 @@ export function StatusDot({ status, title }: { status?: SessionStatus; title?: s
 }
 
 /** Árbol de sesiones: doble clic conecta, arrastrar mueve, clic derecho abre el menú. */
-export function SessionTree({ nodes, status, vendors, onConnect, onConnectAll, onEdit, onChanged, onNotice }: Props) {
+export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onConnectAll, onEdit, onChanged, onNotice }: Props) {
   const t = useT();
   const dialogs = useDialogs();
   const [ui] = useUiSettings();
@@ -231,6 +234,7 @@ export function SessionTree({ nodes, status, vendors, onConnect, onConnectAll, o
     return (<>
       <div className="px-2.5 pb-1.5 pt-1 text-xs text-ink-500"><strong className="text-ink-200">{node.name}</strong>{hostOf(node) ? ` · ${hostOf(node)}` : ""}</div>
       {item(t("tree.connect"), () => onConnect(node.id), { keys: "Enter" })}
+      {onOpenSftp && (node.settings.protocol ?? "ssh") === "ssh" && !node.settings.serial && item(t("tree.openSftp"), () => onOpenSftp(node.id), { keys: shortcutHint("sftp") })}
       {sep}
       {item(t("tree.edit"), () => onEdit({ mode: "edit", node }), { keys: "F4" })}
       {item(t("tree.duplicate"), () => run(() => profileDuplicate(node.id)))}

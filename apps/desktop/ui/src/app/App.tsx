@@ -37,14 +37,14 @@ import { loggingGet } from "../ipc/logging";
 import {
   ArrowLeftRight, Columns2, Copy, FolderLock, FolderSync, Layers, ListTree, Lock, LockOpen, Plug, Plus, Search, Settings,
   Sparkles, SquareCode, SquareTerminal, X,
-  FileCode2,
+  ChevronDown, FileCode2,
 } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { useTheme } from "../features/theme/ThemeProvider";
 import { THEME_IDS } from "../features/theme/themes";
 import { SettingsDialog, type SectionId } from "../features/settings/SettingsDialog";
 import { SIDEBAR, useUiSettings } from "../features/settings/uiSettings";
-import { TransferTab } from "../features/transfers/TransferTab";
+import { TransferTab, type TransferInit } from "../features/transfers/TransferTab";
 import { SessionFinder } from "../features/finder/SessionFinder";
 
 // IA local opcional: chunk diferido. Con la IA apagada no se descarga ni se ejecuta.
@@ -82,10 +82,12 @@ type Tab =
   /** Formulario "Nueva conexión" (o la línea de comando, según Ajustes › Pestaña nueva). */
   | { key: number; kind: "connect"; command?: string; asForm?: boolean }
   /** Transferencias sin terminal (SFTP), al estilo FileZilla. */
-  | { key: number; kind: "xfer"; connectedTo: string | null };
+  | { key: number; kind: "xfer"; connectedTo: string | null; init?: TransferInit; initN?: number };
 type TermTab = Extract<Tab, { kind: "term" }>;
 
-type View = "sessions" | "sftp" | "snippets" | "scripts" | "copilot";
+type View = "sessions" | "snippets" | "copilot";
+/** Panel bajo la terminal (franja "Herramientas de la sesión"). */
+type Dock = "sftp" | "scripts";
 
 const MAX_PANES = 4;
 let nextKey = 1;
@@ -103,6 +105,7 @@ export function App() {
   const [unlocked, setUnlocked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [view, setView] = useState<View>("sessions");
+  const [dock, setDock] = useState<Dock | null>(null);
   const [tunnelsOpen, setTunnelsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   /** `undefined` = editor cerrado; `null` = snippet nuevo. */
@@ -234,11 +237,15 @@ export function App() {
     else openConnect();
   };
   /** Transferencias: solo una pestaña sin conectar a la vez; otro clic lleva a esa. */
-  const openTransfers = () => {
+  const openTransfers = (init?: TransferInit) => {
     const idle = tabs.find((t) => t.kind === "xfer" && !t.connectedTo);
-    if (idle) { setActive(idle.key); return; }
+    if (idle) {
+      if (init) setTabs((ts) => ts.map((x) => (x.key === idle.key && x.kind === "xfer" ? { ...x, init, initN: (x.initN ?? 0) + 1 } : x)));
+      setActive(idle.key);
+      return;
+    }
     const key = nextKey++;
-    setTabs((ts) => [...ts, { key, kind: "xfer", connectedTo: null }]);
+    setTabs((ts) => [...ts, { key, kind: "xfer", connectedTo: null, init }]);
     setActive(key);
   };
 
@@ -294,7 +301,21 @@ export function App() {
 
   // SFTP solo existe con una sesión SSH conectada: si se pierde, la barra vuelve a Sesiones.
   const sftpOk = sshId !== null && hasCap("sftp");
-  const shownView: View = view === "sftp" && !sftpOk ? "sessions" : view === "copilot" && !ai?.available ? "sessions" : view;
+  const shownView: View = view === "copilot" && !ai?.available ? "sessions" : view;
+  // El panel de herramientas solo existe con una pestaña de terminal; SFTP, solo con SSH conectado.
+  const shownDock: Dock | null = !activeTerm ? null : dock === "sftp" && !sftpOk ? null : dock;
+  const toggleDock = (d: Dock) => setDock((cur) => (cur === d && shownDock === d ? null : d));
+  const sftpHint = sftpOk ? tr("ui.sftpConnected")
+    : liveNotSsh ? tr("ui.sftpOnlySsh")
+    : focusedPane?.closed && (focusedPane.opened?.protocol ?? "ssh") === "ssh" && focusedPane.target.kind !== "local" ? tr("ui.sftpAfterReconnect") : "";
+  /** Misma sesión en la ventana de Transferencias (sitio guardado o datos de la conexión rápida). */
+  const transfersFromPane = () => {
+    const tg = focusedPane?.target;
+    if (!tg) return openTransfers();
+    if (tg.kind === "profile") openTransfers({ site: tg.id });
+    else if (tg.kind === "quick") openTransfers({ host: tg.host, user: tg.user, port: tg.port });
+    else openTransfers();
+  };
 
   const termPanes = tabs.flatMap((t) => (t.kind === "term" ? t.panes : []));
   // Sesiones conectadas de todas las pestañas (Multi-Exec).
@@ -418,7 +439,8 @@ export function App() {
       case "finder": setFinder(""); break;
       case "settings": setSettings("general"); break;
       case "log": void toggleLog(); break;
-      case "scripts": showView("scripts"); break;
+      case "scripts": if (activeTerm) toggleDock("scripts"); break;
+      case "sftp": if (sftpOk) toggleDock("sftp"); break;
       case "newTab": openNewTab(); break;
       case "closePane":
         if (activeTerm && focusedPane) closePane(activeTerm.key, focusedPane.key);
@@ -464,14 +486,14 @@ export function App() {
   const allActions: PaletteAction[] = [
     { id: "quick", label: tr("actions.quick"), run: () => openConnect(undefined, true) },
     { id: "openLocal", label: tr("actions.openLocal"), run: () => void openLocal() },
-    { id: "transfers", label: tr("ui.transfers"), run: openTransfers },
+    { id: "transfers", label: tr("ui.transfers"), run: () => openTransfers() },
     { id: "finder", label: tr("finder.title"), hint: shortcutHint("finder"), run: () => setFinder("") },
     { id: "settings", label: tr("settings.title"), hint: shortcutHint("settings"), run: () => setSettings("general") },
     { id: "newTabSettings", label: tr("actions.newTabSettings"), run: () => setSettings("newtab") },
     { id: "newSession", label: tr("actions.newSaved"), run: () => setEditing({ mode: "new", kind: "session", parent: null }) },
     { id: "newFolder", label: tr("actions.newFolder"), run: () => setEditing({ mode: "new", kind: "folder", parent: null }) },
     { id: "vault", label: tr("actions.vault"), run: () => setSettings("vault") },
-    ...(sftpOk ? [{ id: "sftp", label: tr("actions.sftp"), run: () => showView("sftp") }] : []),
+    ...(sftpOk ? [{ id: "sftp", label: tr("actions.sftp"), hint: shortcutHint("sftp"), run: () => setDock("sftp") }] : []),
     { id: "tunnels", label: tr("actions.tunnels"), run: () => setTunnelsOpen(true) },
     { id: "snippets", label: tr("actions.snippets"), run: () => setEditingSnippet(null) },
     { id: "highlight", label: tr("actions.highlight"), run: () => setSettings("highlight") },
@@ -479,7 +501,7 @@ export function App() {
     ...(canLog ? [{ id: "log", label: recording ? tr("ui.logStop") : tr("ui.logStart"), hint: shortcutHint("log"), run: () => void toggleLog() }] : []),
     { id: "multiExec", label: tr("actions.multiExec"), hint: shortcutHint("multiExec"), run: () => setMultiOpen((o) => !o) },
     { id: "aiSettings", label: tr("actions.aiSettings"), run: () => setSettings("ai") },
-    { id: "scripts", label: tr("actions.scripts"), hint: shortcutHint("scripts"), run: () => showView("scripts") },
+    { id: "scripts", label: tr("actions.scripts"), hint: shortcutHint("scripts"), run: () => setDock("scripts") },
     { id: "license", label: tr("actions.license"), run: () => setSettings("license") },
     ...(ai?.enabled ? [
       { id: "copilot", label: tr("actions.copilot"), hint: shortcutHint("copilot"), run: () => { setView("copilot"); setUi({ sidebarOpen: true }); } },
@@ -531,15 +553,13 @@ export function App() {
 
   const rail: { id: View; label: string; icon: typeof ListTree; hint?: string }[] = [
     { id: "sessions", label: tr("tree.title"), icon: ListTree },
-    ...(sftpOk ? [{ id: "sftp" as View, label: tr("sftp.title"), icon: FolderLock }] : []),
     { id: "snippets", label: tr("snippets.title"), icon: SquareCode },
-    { id: "scripts", label: tr("actions.scripts"), icon: FileCode2, hint: shortcutHint("scripts") },
     ...(ai?.available && hasCap("ai") ? [{ id: "copilot" as View, label: tr("ai.copilot"), icon: Sparkles, hint: shortcutHint("copilot") }] : []),
   ];
 
   const tools: { id: string; label: string; tip: string; icon: React.ComponentType<{ size?: number; className?: string }>; run: () => void; pressed?: boolean; disabled?: boolean; sep?: boolean; hidden?: boolean }[] = [
     { id: "connect", label: tr("ui.connect"), tip: tr("ui.connectTip"), icon: Plug, run: () => openConnect(undefined, true) },
-    { id: "transfers", label: tr("ui.transfers"), tip: tr("ui.transfersTip"), icon: FolderSync, run: openTransfers, hidden: !hasCap("sftp") },
+    { id: "transfers", label: tr("ui.transfers"), tip: tr("ui.transfersTip"), icon: FolderSync, run: () => openTransfers(), hidden: !hasCap("sftp") },
     { id: "duplicate", label: tr("ui.duplicate"), tip: tr("ui.duplicateTip"), icon: Copy, run: duplicate, disabled: !focusedPane },
     { id: "multiexec", label: tr("multiexec.title"), tip: `${tr("actions.multiExec")} (${shortcutHint("multiExec")})`, icon: Layers,
       run: () => setMultiOpen((o) => !o), pressed: multiOpen, sep: true, hidden: !hasCap("multiExec") },
@@ -649,26 +669,18 @@ export function App() {
             <aside aria-label={tr("ui.sidebar")} data-testid="sidebar" data-view={shownView}
               className="relative flex shrink-0 flex-col border-r border-ink-800/80 bg-ink-900"
               // SFTP y copiloto necesitan más ancho que el árbol (columnas, respuestas).
-              style={{ width: shownView === "sessions" || shownView === "snippets" ? ui.sidebarWidth : Math.max(ui.sidebarWidth, 380) }}>
+              style={{ width: shownView === "copilot" ? Math.max(ui.sidebarWidth, 380) : ui.sidebarWidth }}>
               {shownView === "sessions" && (
                 <SessionTree nodes={nodes} status={status} vendors={vendors} onConnect={(id) => void connectProfile(id)}
-                  onConnectAll={(ids, multi) => void connectAll(ids, multi)} onEdit={setEditing} onChanged={refreshNodes} onNotice={setNotice} />
+                  onConnectAll={(ids, multi) => void connectAll(ids, multi)}
+                  onOpenSftp={hasCap("sftp") ? (id) => { void connectProfile(id); setDock("sftp"); } : undefined} onEdit={setEditing} onChanged={refreshNodes} onNotice={setNotice} />
               )}
-              {shownView === "sftp" && <SftpPanel sessionId={sshId} notSsh={liveNotSsh} onClose={() => setUi({ sidebarOpen: false })} />}
               {shownView === "snippets" && (
                 <>
                   <SideHeader title={tr("snippets.title")} onClose={() => setUi({ sidebarOpen: false })} />
                   <SnippetList snippets={snippets} vendor={vendor} canSend={!!live} multi={mirrorIds.length > 0}
                     onSend={sendSnippet} onEdit={setEditingSnippet} />
                 </>
-              )}
-              {shownView === "scripts" && (
-                <ScriptsPanel multi={mirrorIds.length > 0}
-                  targets={mirrorIds.length > 0
-                    ? liveSessions.filter((x) => mirrorIds.includes(x.sessionId)).map((x) => ({ id: x.sessionId, name: x.name }))
-                    : live && focusedPane ? [{ id: live.id, name: focusedPane.fingerprint?.hostname ?? focusedPane.name }] : []}
-                  allowed={allows(license, "scripting")} onUpgrade={() => setSettings("license")}
-                  onClose={() => setUi({ sidebarOpen: false })} />
               )}
               {shownView === "copilot" && (ai?.enabled ? (
                 <Suspense fallback={null}>
@@ -774,7 +786,7 @@ export function App() {
                             onConnect={(target, title, keepOpen) => openTab(newPane(target, title, { autoName: true }), !keepOpen, keepOpen ? undefined : t.key)}
                             onConnectProfile={(id, keepOpen, password) => void connectProfile(id, keepOpen, keepOpen ? undefined : t.key, password)}
                             onSaved={refreshNodes}
-                            onOpenLocal={() => void openLocal(t.key)} onTransfers={openTransfers}
+                            onOpenLocal={() => void openLocal(t.key)} onTransfers={() => openTransfers()}
                             onSettings={() => setSettings("newtab")} />
                         )}
                       </div>
@@ -783,7 +795,7 @@ export function App() {
                   if (t.kind === "xfer") {
                     return (
                       <div key={t.key} className={`h-full w-full ${on ? "block" : "hidden"}`}>
-                        <TransferTab nodes={nodes}
+                        <TransferTab nodes={nodes} init={t.init} initN={t.initN}
                           onState={(s) => setTabs((ts) => ts.map((x) => (x.key === t.key && x.kind === "xfer" ? { ...x, connectedTo: s.connectedTo } : x)))} />
                       </div>
                     );
@@ -810,6 +822,47 @@ export function App() {
                 )}
               </main>
             </div>
+
+            {/* Herramientas de la sesión: franja bajo la terminal y panel de 250 px (como el panel de VS Code). */}
+            {activeTerm && (
+              <div role="toolbar" aria-label={tr("ui.sessionTools")} data-testid="session-tools"
+                className="flex h-[30px] shrink-0 items-center gap-0.5 border-t border-ink-800/80 bg-ink-900 px-1.5">
+                {([
+                  ...(sftpOk ? [{ id: "sftp" as Dock, label: "SFTP", tip: tr("ui.sftpTip"), icon: FolderLock, hint: shortcutHint("sftp") }] : []),
+                  { id: "scripts" as Dock, label: tr("scripts.title"), tip: tr("ui.scriptsTip"), icon: FileCode2, hint: shortcutHint("scripts") },
+                ]).map((b) => {
+                  const on = shownDock === b.id;
+                  return (
+                    <button key={b.id} onClick={() => toggleDock(b.id)} aria-pressed={on} title={`${b.tip} (${b.hint})`} data-dock={b.id}
+                      className={`flex h-6 items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium transition-colors ${on ? "bg-ink-800 text-ink-50 shadow-[inset_0_-2px_0_var(--color-brand-500)]" : "text-ink-300 hover:bg-ink-800/60 hover:text-ink-100"}`}>
+                      <b.icon size={14} aria-hidden />{b.label}
+                    </button>
+                  );
+                })}
+                <span className="flex-1" />
+                {sftpHint && <span className="truncate text-[11px] text-ink-500" data-testid="sftp-hint">{sftpHint}</span>}
+                {shownDock && (
+                  <button onClick={() => setDock(null)} aria-label={tr("ui.dockClose")} title={tr("ui.dockClose")} data-testid="dock-close"
+                    className="grid h-6 w-6 place-items-center rounded-[5px] text-ink-400 transition-colors hover:bg-ink-800 hover:text-ink-100"><ChevronDown size={13} aria-hidden /></button>
+                )}
+              </div>
+            )}
+            {shownDock && (
+              <div data-testid="dock" data-dock={shownDock} className="flex h-[250px] shrink-0 border-t border-ink-800/80 bg-ink-900"
+                onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.stopPropagation(); setDock(null); } }}>
+                {shownDock === "sftp" && (
+                  <SftpPanel sessionId={sshId} notSsh={liveNotSsh} name={focusedPane?.fingerprint?.hostname ?? focusedPane?.name ?? ""}
+                    onOpenTransfers={transfersFromPane} />
+                )}
+                {shownDock === "scripts" && (
+                  <ScriptsPanel multi={mirrorIds.length > 0}
+                    targets={mirrorIds.length > 0
+                      ? liveSessions.filter((x) => mirrorIds.includes(x.sessionId)).map((x) => ({ id: x.sessionId, name: x.name }))
+                      : live && focusedPane ? [{ id: live.id, name: focusedPane.fingerprint?.hostname ?? focusedPane.name }] : []}
+                    allowed={allows(license, "scripting")} onUpgrade={() => setSettings("license")} />
+                )}
+              </div>
+            )}
           </div>
         </div>
 

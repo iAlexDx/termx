@@ -134,7 +134,8 @@ try {
   await exec(`localStorage.clear(); localStorage.setItem("termx.lang", "es"); location.reload();`);
   await sleep(600);
   await waitFind(() => css('[data-testid="empty"]'), 20000);
-  expect(!(await exists('[data-view="sftp"]')), "SFTP no debe verse sin sesión SSH");
+  expect(!(await exists('[data-dock="sftp"]')), "SFTP no debe verse sin sesión SSH");
+  expect(!(await exists('[data-view="sftp"]')) && !(await exists('[data-view="scripts"]')), "SFTP y Scripts ya no van en la barra de actividades");
   await shot("ui-01-inicio");
 
   // 1) Conectar → "Nueva conexión" con "Guardar en el árbol" y sin nombre.
@@ -167,14 +168,15 @@ try {
   const logText = readFileSync(`${DATA}/logs/${logs[0]}`, "utf8");
   expect(logText.includes("show version") && logText.includes("log detenido"), `log incompleto:\n${logText}`);
 
-  // 4) SFTP aparece en la columna de iconos con la sesión SSH conectada.
-  await click(await waitFind(() => css('[data-view="sftp"]')));
+  // 4) SFTP aparece en la franja bajo la terminal con la sesión SSH conectada.
+  await waitFind(() => xp(`//*[@data-testid="sftp-hint"][contains(., "SFTP conectado")]`));
+  await click(await waitFind(() => css('[data-testid="session-tools"] [data-dock="sftp"]')));
   await waitFind(() => xp(`//*[@data-testid="sftp-panel"]//*[contains(., "running-config.txt")]`), 10000);
   await sleep(300);
   await shot("ui-03-sftp");
 
-  // 4b) Scripts en la columna de iconos: lista con descripción, "Ejecutar en <sesión>" y registro fijo.
-  await click(await css('[data-view="scripts"]'));
+  // 4b) Scripts en la misma franja: tarjetas con descripción, "Ejecutar en <sesión>" y registro a la derecha.
+  await click(await css('[data-testid="session-tools"] [data-dock="scripts"]'));
   await waitFind(() => xp(`//*[@data-script="interfaces-caidas.lua"]//*[contains(., "interfaces caídas")]`), 10000);
   await waitFind(() => xp(`//*[@data-script="version.py"]//*[@data-testid="script-run"][contains(., "Ejecutar en")]`));
   await click(await css('[data-script="interfaces-caidas.lua"] [data-testid="script-code"]'));
@@ -182,7 +184,8 @@ try {
   expect(await exists('[data-testid="script-log"]'), "falta el registro de scripts");
   await sleep(300);
   await shot("ui-03b-scripts");
-  await click(await css('[data-view="sessions"]'));
+  await click(await css('[data-testid="dock-close"]'));
+  await waitTrue(async () => !(await exists('[data-testid="dock"]')), "el panel no se cerró");
 
   // 5) Ajustes: idioma (solo aquí), apariencia y terminal.
   await click(await css('[data-testid="settings-open"]'));
