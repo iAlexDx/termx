@@ -2,11 +2,12 @@
 // (o contra todas las marcadas si Multi-Exec está activo). El script escribe en el equipo igual que
 // el teclado; su registro sale abajo, fijo, no en la terminal.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil, Play, Plus, Save, Square, Trash2 } from "lucide-react";
+import { Download, Pencil, Play, Plus, Save, Square, Trash2, Upload } from "lucide-react";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { btn, btnPrimary, field } from "../../components/ui";
 import { asCmdError } from "../../ipc/error";
 import {
-  languageOf, scriptCancel, type ScriptLanguage, scriptDelete, scriptRead, scriptRun, scriptSave, scriptsList, scriptsPython,
+  languageOf, scriptCancel, scriptExport, scriptsImport, type ScriptLanguage, scriptDelete, scriptRead, scriptRun, scriptSave, scriptsList, scriptsPython,
   type ScriptEvent, type ScriptFile,
 } from "../../ipc/scripts";
 import type { SessionId } from "../../ipc/session";
@@ -101,6 +102,34 @@ export function ScriptsPanel({ targets, multi, allowed, onUpgrade }: Props) {
       setEd(null);
       return name;
     } catch (e) { fail(e); return null; }
+  };
+  /** Importa .lua/.py del equipo (varios a la vez); un nombre repetido se guarda con -2, -3… */
+  const importFiles = async () => {
+    const picked = await openDialog({ multiple: true, filters: [{ name: "Lua / Python", extensions: ["lua", "py"] }] });
+    await importPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
+  };
+  const importPaths = async (paths: string[]) => {
+    if (!paths.length) return;
+    try {
+      const names = await scriptsImport(paths);
+      await load(await scriptsList());
+      push({ kind: "info", text: t("scripts.imported", { names: names.join(", ") }) });
+      setError(null);
+    } catch (e) { fail(e); }
+  };
+  // Las pruebas E2E no pueden usar el diálogo nativo: importan por aquí.
+  const importRef = useRef(importPaths);
+  importRef.current = importPaths;
+  useEffect(() => {
+    if (!(import.meta.env.DEV || import.meta.env.VITE_TERMX_E2E)) return;
+    const w = window as unknown as { __termxScriptsImport?: (p: string[]) => Promise<void> };
+    w.__termxScriptsImport = (p) => importRef.current(p);
+    return () => { delete w.__termxScriptsImport; };
+  }, []);
+  const exportFile = async (name: string) => {
+    const dest = await saveDialog({ defaultPath: name, filters: [{ name: languageOf(name) === "lua" ? "Lua" : "Python", extensions: [name.split(".").pop()!] }] });
+    if (!dest) return;
+    try { await scriptExport(name, dest); push({ kind: "info", text: t("scripts.exported", { path: dest }) }); } catch (e) { fail(e); }
   };
   const remove = async (name: string) => {
     if (!await dialogs.confirm(t("scripts.deleteTitle"), t("scripts.deleteConfirm", { name }), { danger: true })) return;
@@ -205,6 +234,8 @@ export function ScriptsPanel({ targets, multi, allowed, onUpgrade }: Props) {
                 <span className={`rounded px-1.5 py-px text-[10px] font-semibold uppercase ${f.language === "lua" ? "bg-brand-500/15 text-brand-300" : "bg-amber-500/15 text-amber-300"}`}>
                   {f.language === "lua" ? "Lua" : "Python"}
                 </span>
+                <button onClick={() => void exportFile(f.name)} title={t("scripts.export")} aria-label={t("scripts.export")} data-testid="script-export"
+                  className="grid h-6 w-6 place-items-center rounded text-ink-500 hover:bg-ink-800 hover:text-ink-100"><Download size={13} aria-hidden /></button>
                 <button onClick={() => void remove(f.name)} title={t("common.delete")} aria-label={t("common.delete")}
                   className="grid h-6 w-6 place-items-center rounded text-ink-500 hover:bg-ink-800 hover:text-red-300"><Trash2 size={13} aria-hidden /></button>
               </div>
@@ -228,10 +259,16 @@ export function ScriptsPanel({ targets, multi, allowed, onUpgrade }: Props) {
             </div>
           );
         })}
+        <div className="flex min-h-16 flex-col gap-1.5">
         <button onClick={create} data-testid="script-new" title={t("scripts.intro")}
-          className="flex min-h-16 items-center justify-center gap-1.5 rounded-md border border-dashed border-ink-700 px-3 py-2 text-xs text-ink-300 transition-colors hover:border-brand-500/60 hover:text-brand-200">
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-ink-700 px-3 py-2 text-xs text-ink-300 transition-colors hover:border-brand-500/60 hover:text-brand-200">
           <Plus size={13} aria-hidden />{t("scripts.newBtn")}
         </button>
+          <button onClick={() => void importFiles()} data-testid="script-import"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-dashed border-ink-700 px-3 py-2 text-xs text-ink-300 transition-colors hover:border-brand-500/60 hover:text-brand-200">
+            <Upload size={13} aria-hidden />{t("scripts.importBtn")}
+          </button>
+        </div>
       </div>
       )}
       <div className="flex min-h-0 w-[38%] shrink-0 flex-col border-l border-ink-800/80 bg-ink-950">

@@ -46,6 +46,7 @@ import { SettingsDialog, type SectionId } from "../features/settings/SettingsDia
 import { DOCK, SIDEBAR, UI_DEFAULTS, dockMax, useUiSettings } from "../features/settings/uiSettings";
 import { TransferTab, type TransferInit } from "../features/transfers/TransferTab";
 import { PanePicker } from "../features/split/PanePicker";
+import { ImportDialog } from "../features/import/ImportDialog";
 import { SessionFinder } from "../features/finder/SessionFinder";
 
 // IA local opcional: chunk diferido. Con la IA apagada no se descarga ni se ejecuta.
@@ -139,6 +140,8 @@ export function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const [editing, setEditing] = useState<EditRequest | null>(null);
+  /** Importar sesiones en lote (Excel/CSV): carpeta destino, `null` = raíz. */
+  const [importing, setImporting] = useState<{ base: ProfileNode | null } | null>(null);
   const [palette, setPalette] = useState(false);
   const [finder, setFinder] = useState<string | null>(null);
   const [unlocked, setUnlocked] = useState(false);
@@ -511,6 +514,20 @@ export function App() {
     document.body.style.cursor = axis === "cols" ? "col-resize" : "row-resize";
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
+  };
+  /** Sesiones borradas del árbol: se cierran sus paneles abiertos (y las pestañas que queden vacías). */
+  const closeSessionsOf = (ids: string[]) => {
+    const gone = new Set(ids);
+    setTabs((ts) => {
+      const out = ts.flatMap((t): Tab[] => {
+        if (t.kind !== "term") return [t];
+        const panes = t.panes.filter((p) => !(p.target.kind === "profile" && gone.has(p.target.id)));
+        if (panes.length === t.panes.length) return [t];
+        return panes.length ? [{ ...t, panes, focus: panes.some((p) => p.key === t.focus) ? t.focus : panes[0].key }] : [];
+      });
+      if (!out.some((t) => t.key === active)) setActive(out.length ? out[out.length - 1].key : null);
+      return out;
+    });
   };
   /** Divide la pestaña activa: añade un panel vacío (con 4 paneles, cuadrícula 2×2). */
   const split = (dir: "row" | "col") => {
@@ -901,7 +918,8 @@ export function App() {
                 <SessionTree nodes={nodes} status={status} vendors={vendors} onConnect={(id) => void connectProfile(id)}
                   onConnectAll={(ids, multi) => void connectAll(ids, multi)}
                   onOpenSplit={(id) => void openInSplit(id)}
-                  onOpenSftp={hasCap("sftp") ? (id) => { void connectProfile(id); setDock("sftp"); } : undefined} onEdit={setEditing} onChanged={refreshNodes} onNotice={setNotice} />
+                  onOpenSftp={hasCap("sftp") ? (id) => { void connectProfile(id); setDock("sftp"); } : undefined} onEdit={setEditing} onChanged={refreshNodes} onNotice={setNotice}
+                  onImport={(f) => setImporting({ base: f })} onDeleted={closeSessionsOf} />
               )}
               {shownView === "snippets" && (
                 <>
@@ -1189,7 +1207,16 @@ export function App() {
       )}
       {settings !== null && (
         <SettingsDialog initial={settings} onClose={() => setSettings(null)} onVaultChanged={refreshVault}
+          onImportSessions={() => { setSettings(null); setImporting({ base: null }); }}
           ai={ai} onAiStatus={onAiStatus} license={license} onLicense={setLicense} update={update} onUpdate={setUpdate} />
+      )}
+      {importing && (
+        <ImportDialog nodes={nodes} base={importing.base} onClose={() => setImporting(null)}
+          onDone={(created, updated) => {
+            setImporting(null);
+            refreshNodes();
+            setNotice(tr("import.done", { created, updated }));
+          }} />
       )}
       {splitMenu && (
         <div className="fixed inset-0 z-50" onMouseDown={() => setSplitMenu(null)} onContextMenu={(e) => { e.preventDefault(); setSplitMenu(null); }}>

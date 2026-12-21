@@ -1,9 +1,9 @@
 import { shortcutHint } from "../../app/shortcuts";
-import { ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal, Plus, Search, X } from "lucide-react";
-import { useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { ChevronRight, FileSpreadsheet, Folder, FolderOpen, FolderPlus, MoreHorizontal, Plus, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { profileDelete, profileDuplicate, profileMove, profileUpdate, type ProfileNode } from "../../ipc/profiles";
 import { asCmdError } from "../../ipc/error";
-import { useDialogs } from "../dialogs/Dialogs";
+import { Modal, btn, btnDanger } from "../../components/ui";
 import { useT } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import { VENDOR_BADGES } from "../../app/vendors";
@@ -33,6 +33,10 @@ interface Props {
   onEdit: (req: EditRequest) => void;
   onChanged: () => void;
   onNotice: (text: string) => void;
+  /** Importar sesiones en lote (Excel/CSV) en la raíz o en una carpeta. */
+  onImport?: (folder: ProfileNode | null) => void;
+  /** Sesiones borradas: se cierran sus pestañas abiertas. */
+  onDeleted?: (sessionIds: string[]) => void;
 }
 
 interface Menu {
@@ -65,9 +69,15 @@ export function StatusDot({ status, title }: { status?: SessionStatus; title?: s
 }
 
 /** Árbol de sesiones: doble clic conecta, arrastrar mueve, clic derecho abre el menú. */
-export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onOpenSplit, onConnectAll, onEdit, onChanged, onNotice }: Props) {
+export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onOpenSplit, onConnectAll, onEdit, onChanged, onNotice, onImport, onDeleted }: Props) {
   const t = useT();
-  const dialogs = useDialogs();
+  /** Renombrar en la misma fila (F2 o menú): Enter guarda, Esc cancela. */
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  /** Eliminar: diálogo de confirmación (con casilla si es una carpeta con sesiones). */
+  const [deleting, setDeleting] = useState<ProfileNode | null>(null);
+  const [deleteAck, setDeleteAck] = useState(false);
+  const renameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (renaming) renameInput.current?.select(); }, [renaming?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ui] = useUiSettings();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -108,16 +118,24 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
     if (id && id !== parent) void run(() => profileMove(id, parent, null));
   };
 
-  const remove = async (node: ProfileNode) => {
-    const msg = node.kind === "folder"
-      ? t("tree.deleteFolderN", { name: node.name, n: sessionsUnder(nodes, node.id).length })
-      : t("tree.deleteSession", { name: node.name });
-    if (await dialogs.confirm(t("tree.deleteTitle"), msg, { danger: true })) await run(() => profileDelete(node.id));
+  const remove = (node: ProfileNode) => { setDeleting(node); setDeleteAck(false); };
+  const confirmDelete = async () => {
+    const node = deleting;
+    if (!node) return;
+    const ids = node.kind === "folder" ? sessionsUnder(nodes, node.id).map((x) => x.id) : [node.id];
+    setDeleting(null);
+    await run(() => profileDelete(node.id));
+    onDeleted?.(ids);
   };
 
-  const rename = async (node: ProfileNode) => {
-    const name = await dialogs.prompt({ title: t("tree.rename"), label: t("tree.newName"), initial: node.name });
-    if (name && name.trim() && name.trim() !== node.name) await run(() => profileUpdate(node.id, name.trim(), node.settings, node.notes));
+  const rename = (node: ProfileNode) => setRenaming({ id: node.id, value: node.name });
+  const commitRename = async () => {
+    if (!renaming) return;
+    const node = nodes.find((n) => n.id === renaming.id);
+    const name = renaming.value.trim();
+    if (!name) return; // un nombre vacío no se acepta: se queda editando
+    setRenaming(null);
+    if (node && name !== node.name) await run(() => profileUpdate(node.id, name, node.settings, node.notes));
   };
 
   // Búsqueda: por nombre, IP o fabricante; se ven las carpetas que llevan a cada resultado.
@@ -151,14 +169,14 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
           <div
             role="treeitem" aria-expanded={isFolder ? open : undefined} aria-selected={selected === n.id}
             data-node={n.id} data-kind={n.kind}
-            draggable
+            draggable={renaming?.id !== n.id}
             onDragStart={(e) => e.dataTransfer.setData("text/termx-node", n.id)}
             onDragOver={(e) => { if (isFolder) { e.preventDefault(); setDropTarget(n.id); } }}
             onDragLeave={() => setDropTarget((d) => (d === n.id ? null : d))}
             onDrop={(e) => isFolder && drop(e, n.id)}
             onClick={() => { setSelected(n.id); if (isFolder) toggle(n.id); }}
             onDoubleClick={() => !isFolder && onConnect(n.id)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !isFolder) onConnect(n.id); if (e.key === "F2") void rename(n); if (e.key === "F4") onEdit({ mode: "edit", node: n }); }}
+            onKeyDown={(e) => { if (renaming?.id === n.id) return; if (e.key === "Enter" && !isFolder) onConnect(n.id); if (e.key === "F2") rename(n); if (e.key === "Delete") remove(n); if (e.key === "F4") onEdit({ mode: "edit", node: n }); }}
             onContextMenu={(e) => openMenu(e, n)}
             tabIndex={0}
             title={isFolder ? t("tree.folderTip") : t("tree.sessionTip", { host: hostOf(n) || t("tree.inheritedHost") })}
@@ -177,7 +195,21 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
               </span>
             )}
             <span className="min-w-0 flex-1">
-              <span className="block truncate">{n.name}</span>
+              {renaming?.id === n.id ? (
+                <input ref={renameInput} value={renaming.value} autoFocus data-testid="tree-rename"
+                  aria-label={t("tree.newName")}
+                  onChange={(e) => setRenaming({ id: n.id, value: e.target.value })}
+                  onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter") void commitRename();
+                    if (e.key === "Escape") setRenaming(null);
+                  }}
+                  onBlur={() => { if (renaming.value.trim()) void commitRename(); else setRenaming(null); }}
+                  className={`w-full rounded border bg-ink-950 px-1 text-[13px] text-ink-50 outline-none ${renaming.value.trim() ? "border-brand-500" : "border-red-500"}`} />
+              ) : (
+                <span className="block truncate">{n.name}</span>
+              )}
               {ui.showHost && !isFolder && hostOf(n) && (
                 <span className="block truncate font-mono text-[11px] text-ink-500">{hostOf(n)}</span>
               )}
@@ -216,6 +248,7 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
       return (<>
         {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: null }), { bold: true })}
         {item(t("tree.newFolderHere"), () => onEdit({ mode: "new", kind: "folder", parent: null }))}
+        {onImport && item(t("import.button"), () => onImport(null))}
       </>);
     }
     if (node.kind === "folder") {
@@ -223,15 +256,16 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
       return (<>
         {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: node.id }), { bold: true })}
         {item(t("tree.newSubfolder"), () => onEdit({ mode: "new", kind: "folder", parent: node.id }))}
+        {onImport && item(t("import.here"), () => onImport(node))}
         {ids.length > 0 && sep}
         {ids.length > 0 && item(t("tree.connectAll"), () => onConnectAll(ids, false))}
         {ids.length > 0 && item(t("tree.connectAllMulti"), () => onConnectAll(ids, true))}
         {sep}
         {item(t("tree.folderProps"), () => onEdit({ mode: "edit", node }), { keys: "F4" })}
-        {item(t("tree.rename"), () => void rename(node), { keys: "F2" })}
+        {item(t("tree.rename"), () => rename(node), { keys: "F2" })}
         {node.parent && item(t("tree.moveRoot"), () => run(() => profileMove(node.id, null, null)))}
         {sep}
-        {item(t("tree.deleteFolder_"), () => void remove(node))}
+        {item(t("tree.deleteFolder_"), () => remove(node), { keys: "Supr" })}
       </>);
     }
     return (<>
@@ -244,10 +278,10 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
       {hostOf(node) && item(t("tree.copyAddress"), () => {
         void navigator.clipboard?.writeText(hostOf(node)).then(() => onNotice(t("tree.copied", { text: hostOf(node) }))).catch(() => {});
       })}
-      {item(t("tree.rename"), () => void rename(node), { keys: "F2" })}
+      {item(t("tree.rename"), () => rename(node), { keys: "F2" })}
       {node.parent && item(t("tree.moveRoot"), () => run(() => profileMove(node.id, null, null)))}
       {sep}
-      {item(t("common.delete"), () => void remove(node))}
+      {item(t("common.delete"), () => remove(node), { keys: "Supr" })}
     </>);
   };
 
@@ -260,6 +294,10 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
       <div className="flex h-10 shrink-0 items-center justify-between pl-4 pr-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
         <span>{t("tree.title")}</span>
         <span className="flex gap-0.5">
+          {onImport && (
+            <button className="grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("import.button")}
+              aria-label={t("import.button")} data-testid="tree-import" onClick={() => onImport(null)}><FileSpreadsheet size={15} aria-hidden /></button>
+          )}
           <button className="grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newFolderTip")}
             aria-label={t("tree.newFolderTip")} onClick={() => onEdit({ mode: "new", kind: "folder", parent: null })}><FolderPlus size={15} aria-hidden /></button>
           <button className="grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newSessionTip")}
@@ -293,6 +331,35 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onO
           <span className="flex items-center gap-1.5"><StatusDot />{t("tree.status.off")}</span>
         </div>
       )}
+      {deleting && (() => {
+        const n = deleting.kind === "folder" ? sessionsUnder(nodes, deleting.id).length : 0;
+        const needsAck = deleting.kind === "folder" && n > 0;
+        return (
+          <Modal title={deleting.kind === "folder" ? t("tree.deleteFolderTitle", { name: deleting.name }) : t("tree.deleteSessionTitle", { name: deleting.name })}
+            onClose={() => setDeleting(null)}>
+            <div className="space-y-3 text-[13px]" data-testid="delete-dialog">
+              <ul className="list-disc space-y-1 pl-5 text-ink-300">
+                {needsAck && <li>{t("tree.deleteAlsoSessions", { n })}</li>}
+                <li>{t("tree.deleteKeepsVault")}</li>
+                <li>{t("tree.deleteClosesTabs")}</li>
+                <li>{t("tree.deleteNoUndo")}</li>
+              </ul>
+              {needsAck && (
+                <label className="flex items-center gap-2 text-ink-200">
+                  <input type="checkbox" checked={deleteAck} onChange={(e) => setDeleteAck(e.target.checked)} data-testid="delete-ack" />
+                  {t("tree.deleteAck", { n })}
+                </label>
+              )}
+              <div className="flex justify-end gap-2">
+                <button className={btn} onClick={() => setDeleting(null)} autoFocus>{t("common.cancel")}</button>
+                <button className={btnDanger} disabled={needsAck && !deleteAck} onClick={() => void confirmDelete()} data-testid="delete-ok">
+                  {t("common.delete")}
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
       {menu && (
         <div className="fixed inset-0 z-50" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}>
           <div role="menu" className="absolute min-w-[220px] overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl shadow-black/50"
