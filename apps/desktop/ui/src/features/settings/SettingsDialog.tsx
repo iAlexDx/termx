@@ -218,7 +218,7 @@ function AppearanceSection() {
   return (
     <div>
       <Heading>{t("theme.title")}</Heading>
-      <div role="radiogroup" aria-label={t("theme.title")} data-testid="theme-cards" className="grid grid-cols-5 gap-2.5 py-2">
+      <div role="radiogroup" aria-label={t("theme.title")} data-testid="theme-cards" className="grid grid-cols-3 gap-2.5 py-2">
         {THEME_IDS.map((id) => {
           const d = THEMES[id];
           const on = theme === id;

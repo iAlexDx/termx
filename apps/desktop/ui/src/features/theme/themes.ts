@@ -3,7 +3,7 @@
 // cambiar de tema no necesita volver a montar nada.
 import type { ITheme } from "@xterm/xterm";
 
-export const THEME_IDS = ["violet", "ocean", "forest", "ember", "light"] as const;
+export const THEME_IDS = ["violet", "ocean", "forest", "ember", "light", "mono"] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 export const DEFAULT_THEME: ThemeId = "violet";
 const STORAGE_KEY = "termx.theme";
@@ -106,6 +106,37 @@ export const THEMES: Record<ThemeId, ThemeDef> = {
       brightMagenta: "#8b5cf6",
       brightCyan: "#138fa1",
       brightWhite: "#1c2130",
+    },
+  },
+  // Blanco y negro: neutros puros (950 = negro) y brand en grises; 600 lo bastante oscuro para
+  // que el texto blanco de los botones se lea. La terminal va en escala de grises; los puntos de
+  // estado de la UI siguen en verde y rojo porque indican estado.
+  mono: {
+    light: false,
+    ink: ["#ffffff", "#f0f0f0", "#d9d9d9", "#b3b3b3", "#8c8c8c", "#666666", "#4d4d4d", "#383838", "#262626", "#141414", "#000000"],
+    brand: ["#ffffff", "#f5f5f5", "#e6e6e6", "#ffffff", "#d9d9d9", "#bfbfbf", "#4d4d4d", "#5c5c5c", "#333333", "#262626", "#1a1a1a"],
+    terminal: {
+      background: "#000000",
+      foreground: "#e6e6e6",
+      cursor: "#ffffff",
+      cursorAccent: "#000000",
+      selectionBackground: "#ffffff40",
+      black: "#1a1a1a",
+      red: "#ffffff",
+      green: "#ffffff",
+      yellow: "#cccccc",
+      blue: "#d9d9d9",
+      magenta: "#bfbfbf",
+      cyan: "#bfbfbf",
+      white: "#d9d9d9",
+      brightBlack: "#8c8c8c",
+      brightRed: "#ffffff",
+      brightGreen: "#ffffff",
+      brightYellow: "#e6e6e6",
+      brightBlue: "#f0f0f0",
+      brightMagenta: "#d9d9d9",
+      brightCyan: "#d9d9d9",
+      brightWhite: "#ffffff",
     },
   },
 };

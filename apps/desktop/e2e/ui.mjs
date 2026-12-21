@@ -210,23 +210,35 @@ try {
   await click(await button("Cancelar"));
   await click(await css('[data-testid="dock-close"]'));
 
-  // 4e) Vista dividida dentro de UNA pestaña: panel vacío → terminal local → a su propia pestaña.
+  // 4e) Vista dividida dentro de UNA pestaña con sesiones ya abiertas.
   const tabsBefore = await tabs();
+  const labTab = await exec(`return [...document.querySelectorAll('nav [data-testid="tab"]')].findIndex((x) => x.getAttribute("aria-selected") === "true")`);
+  const selectTab = (i) => exec(`document.querySelectorAll('nav [data-testid="tab"]')[arguments[0]].querySelector("button").click()`, [i]);
+  // Sin otra sesión abierta, Dividir avisa y no crea paneles vacíos.
   await click(await css('[data-tool="split"]'));
   await click(await waitFind(() => css('[data-split="right"]')));
-  await waitFind(() => css('[data-testid="pane-picker"]'));
-  expect((await tabs()) === tabsBefore, "dividir no debe abrir otra pestaña");
-  await waitFind(() => xp(`//nav//*[@data-testid="tab"][contains(., "+1 · dividida")]`));
-  await click(await css('[data-testid="pick-local"]'));
-  await waitTrue(async () => !(await exists('[data-testid="pane-picker"]')), "el panel vacío no se llenó");
+  await waitFind(() => xp(`//*[@data-testid="status"][contains(., "Abre otra sesión primero")]`));
+  expect(!(await exists('[data-testid="pane-picker"]')), "no debe crear un panel vacío sin sesiones");
+  // Con una terminal local abierta en otra pestaña, el panel vacío la ofrece y la mueve aquí.
+  await click(await css('[data-testid="new-tab"]'));
+  await waitTrue(async () => (await tabs()) === tabsBefore + 1, "no se abrió la terminal local");
   await sleep(1500);
+  await selectTab(labTab);
+  await click(await css('[data-tool="split"]'));
+  await click(await waitFind(() => css('[data-split="right"]')));
+  await click(await waitFind(() => css('[data-testid="pick-open"]')));
+  await waitTrue(async () => (await tabs()) === tabsBefore, "la sesión no se movió a la vista dividida");
+  await waitFind(() => xp(`//nav//*[@data-testid="tab"][contains(., "+1 · dividida")]`));
+  await sleep(800);
   await shot("ui-03d-dividida");
-  const sessionBefore = await exec(`return document.querySelectorAll('[data-testid="pane"]').length`);
-  await exec(`document.querySelectorAll('[data-testid="pane-detach"]')[1].click()`);
-  await waitTrue(async () => (await tabs()) === tabsBefore + 1, "el panel no pasó a su propia pestaña");
-  expect((await exec(`return document.querySelectorAll('[data-testid="pane"]').length`)) === sessionBefore, "sacar el panel lo volvió a montar o lo cerró");
-  await exec(`document.querySelector('nav [data-testid="tab"][aria-selected="true"] > button:last-child').click()`);
+  // La × de la pestaña dividida abre un menú: Separar en pestañas (por defecto).
+  await exec(`document.querySelector('nav [data-testid="tab"][aria-selected="true"] [data-testid="tab-close"]').click()`);
+  await click(await waitFind(() => css('[data-close="separate"]')));
+  await waitTrue(async () => (await tabs()) === tabsBefore + 1, "Separar en pestañas no separó");
+  await selectTab(tabsBefore);
+  await exec(`document.querySelector('nav [data-testid="tab"][aria-selected="true"] [data-testid="tab-close"]').click()`);
   await waitTrue(async () => (await tabs()) === tabsBefore, "no se cerró la pestaña de la terminal local");
+  await selectTab(labTab);
   await waitFind(() => xp(`//nav//*[@data-testid="tab"][@aria-selected="true"]//*[@data-dot="up"]`));
 
   // 4b) Scripts en la misma franja: tarjetas con descripción, "Ejecutar en <sesión>" y registro a la derecha.
@@ -247,6 +259,15 @@ try {
   await click(await waitFind(() => css('[data-section="appearance"]')));
   await click(await waitFind(() => css('[data-testid="set-showHost"]')));
   await shot("ui-04-ajustes-apariencia");
+  // Tema Blanco y negro: neutros puros y terminal en grises.
+  await click(await css('[data-theme-id="mono"]'));
+  await waitTrue(async () => (await exec(`return document.documentElement.dataset.theme`)) === "mono", "no se aplicó el tema mono");
+  await click(await css('[data-testid="settings-done"]'));
+  await sleep(400);
+  await shot("ui-04b-tema-mono");
+  await click(await css('[data-testid="settings-open"]'));
+  await click(await waitFind(() => css('[data-section="appearance"]')));
+  await click(await waitFind(() => css('[data-theme-id="violet"]')));
   await click(await css('[data-section="general"]'));
   await setInput(await waitFind(() => css('[data-testid="settings-language"]')), "en");
   await waitFind(() => xp(`//h2[normalize-space(.)="Settings"]`));

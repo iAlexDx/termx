@@ -124,6 +124,8 @@ export function App() {
   const [view, setView] = useState<View>("sessions");
   const [dock, setDock] = useState<Dock | null>(null);
   const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null);
+  /** × de una pestaña dividida: separar en pestañas (por defecto) o cerrar todas sus sesiones. */
+  const [closeMenu, setCloseMenu] = useState<{ x: number; y: number; tabKey: number; n: number } | null>(null);
   // Alto de la ventana: limita el panel inferior (alto - 260 px) al encoger la ventana.
   const [winH, setWinH] = useState(() => window.innerHeight);
   useEffect(() => {
@@ -422,9 +424,13 @@ export function App() {
     });
   };
 
+  /** Paneles que pueden entrar en la vista dividida activa: sesiones abiertas en otras pestañas. */
+  const freePanes = () => (activeTerm ? termPanes.filter((x) => !x.empty && !activeTerm.panes.includes(x)) : []);
+  const freeSlots = () => freePanes().length - (activeTerm?.panes.filter((x) => x.empty).length ?? 0);
   /** Divide la pestaña activa: añade un panel vacío (con 4 paneles, cuadrícula 2×2). */
   const split = (dir: "row" | "col") => {
     if (!activeTerm || activeTerm.panes.length >= MAX_PANES) return;
+    if (freeSlots() <= 0) { setNotice(tr("split.needSession")); return; }
     const pane = newPane({ kind: "local" }, "", { empty: true, connecting: false });
     setTabs((ts) => ts.map((t) => {
       if (t.key !== activeTerm.key || t.kind !== "term") return t;
@@ -433,18 +439,27 @@ export function App() {
       return { ...t, dir: d, panes: [...t.panes, pane], focus: pane.key };
     }));
   };
+  /** Cuadrícula 2×2: solo tantos paneles como sesiones abiertas haya, hasta 4. */
   const grid2x2 = () => {
     if (!activeTerm) return;
-    const add = Array.from({ length: MAX_PANES - activeTerm.panes.length }, () => newPane({ kind: "local" }, "", { empty: true, connecting: false }));
+    const n = Math.min(MAX_PANES - activeTerm.panes.length, freeSlots());
+    if (n <= 0 && activeTerm.panes.length < 2) { setNotice(tr("split.needSession")); return; }
+    const add = Array.from({ length: Math.max(0, n) }, () => newPane({ kind: "local" }, "", { empty: true, connecting: false }));
     setTabs((ts) => ts.map((t) => (t.key !== activeTerm.key || t.kind !== "term" ? t
       : { ...t, dir: "grid", panes: [...t.panes, ...add], focus: add[0]?.key ?? t.focus })));
   };
-  /** Quitar división: el panel con el foco se queda; los demás pasan a sus propias pestañas. */
-  const unsplit = () => {
-    if (!activeTerm || activeTerm.panes.length < 2) return;
-    const keep = activeTerm.panes.find((p) => p.key === activeTerm.focus) ?? activeTerm.panes[0];
-    const rest = activeTerm.panes.filter((p) => p.key !== keep.key && !p.empty);
-    setTabs((ts) => ts.flatMap((t) => (t.key !== activeTerm.key || t.kind !== "term" ? [t] : [
+  /**
+   * Quitar división: el panel con el foco (o el primero, desde la × de la pestaña) se queda;
+   * los demás pasan a sus propias pestañas, justo detrás.
+   */
+  const unsplit = (tabKey = activeTerm?.key, keepFirst = false) => {
+    const tab = tabs.find((t) => t.key === tabKey);
+    if (!tab || tab.kind !== "term" || tab.panes.length < 2) return;
+    const named = tab.panes.filter((p) => !p.empty);
+    const keep = (keepFirst ? undefined : named.find((p) => p.key === tab.focus)) ?? named[0];
+    if (!keep) { closeTab(tab.key); return; }
+    const rest = named.filter((p) => p.key !== keep.key);
+    setTabs((ts) => ts.flatMap((t) => (t.key !== tab.key || t.kind !== "term" ? [t] : [
       { ...t, dir: "row" as Layout, panes: [keep], focus: keep.key },
       ...rest.map((p): Tab => ({ key: nextKey++, kind: "term", panes: [p], dir: "row", focus: p.key })),
     ])));
@@ -496,10 +511,12 @@ export function App() {
       return null;
     }
   };
-  const localPane = async () => {
-    const shells = await localShells();
-    const shell = newTab.localShell || undefined;
-    return newPane({ kind: "local", shell }, shells.find((x) => x.id === shell)?.name ?? shells[0]?.name ?? tr("newtab.mode.local"));
+  /** Dirección que se muestra junto a una sesión abierta (equipo, puerto serie o "local"). */
+  const paneHost = (p: Pane) => {
+    const tg = p.target;
+    if (tg.kind === "quick") return tg.host;
+    if (tg.kind === "profile") { const n = nodes.find((x) => x.id === tg.id); return n ? (n.settings.host ?? n.settings.serial?.port ?? "") : ""; }
+    return tg.kind === "local" ? tr("split.local") : "";
   };
   /** "Abrir en vista dividida" (menú del árbol): la sesión entra como panel de la pestaña activa. */
   const openInSplit = async (id: string) => {
@@ -858,7 +875,12 @@ export function App() {
                       <span className={`truncate ${p?.closed ? "opacity-70" : ""}`}>{tabTitle(t)}</span>
                       {badge && <span className="shrink-0 text-[10px] font-semibold" style={{ color: badge.color }}>{badge.short}</span>}
                     </button>
-                    <button onClick={() => closeTab(t.key)} aria-label={tr("app.closeTab")} title={`${tr("app.closeTab")} (${shortcutHint("closePane")})`}
+                    <button onClick={(e) => {
+                        if (t.kind === "term" && t.panes.length > 1) {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setCloseMenu({ x: r.left, y: r.bottom + 4, tabKey: t.key, n: t.panes.filter((x) => !x.empty).length });
+                        } else closeTab(t.key);
+                      }} aria-label={tr("app.closeTab")} data-testid="tab-close" title={`${tr("app.closeTab")} (${shortcutHint("closePane")})`}
                       className={`grid h-5 w-5 place-items-center rounded text-ink-500 transition hover:bg-ink-700 hover:text-ink-100 ${on ? "" : "opacity-0 group-hover:opacity-100"}`}>
                       <X size={13} aria-hidden />
                     </button>
@@ -959,11 +981,9 @@ export function App() {
                       )}
                       <div className="relative flex min-h-0 flex-1" onMouseDown={p.empty ? focus : undefined}>
                         {p.empty ? (
-                          <PanePicker nodes={nodes}
-                            open={termPanes.filter((x) => !x.empty && !t.panes.includes(x)).map((x) => ({ key: x.key, name: x.fingerprint?.hostname ?? x.name, up: !x.closed }))}
-                            onMove={(k) => fillPane(t.key, p.key, k)}
-                            onSaved={(id) => void profilePane(id).then((np) => np && fillPane(t.key, p.key, np))}
-                            onLocal={() => void localPane().then((np) => fillPane(t.key, p.key, np))} />
+                          <PanePicker
+                            open={termPanes.filter((x) => !x.empty && !t.panes.includes(x)).map((x) => ({ key: x.key, name: x.fingerprint?.hostname ?? x.name, up: !x.closed, host: paneHost(x) }))}
+                            onMove={(k) => fillPane(t.key, p.key, k)} />
                         ) : (
                           <TerminalPane key={p.epoch} target={p.target} autoReconnect={p.autoReconnect}
                             active={on} focused={focused}
@@ -1092,6 +1112,21 @@ export function App() {
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+      {closeMenu && (
+        <div className="fixed inset-0 z-50" onMouseDown={() => setCloseMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCloseMenu(null); }}>
+          <div role="menu" data-testid="close-menu" className="absolute min-w-[220px] overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl shadow-black/50"
+            style={{ left: Math.min(closeMenu.x, window.innerWidth - 240), top: closeMenu.y }} onMouseDown={(e) => e.stopPropagation()}>
+            <button role="menuitem" autoFocus data-close="separate" onClick={() => { setCloseMenu(null); unsplit(closeMenu.tabKey, true); }}
+              className="flex h-6 w-full items-center pl-6 pr-3 text-left text-[13px] font-semibold text-ink-100 hover:bg-brand-600 hover:text-white focus:bg-brand-600 focus:text-white focus:outline-none">
+              {tr("split.separate")}
+            </button>
+            <button role="menuitem" data-close="all" onClick={() => { setCloseMenu(null); closeTab(closeMenu.tabKey); }}
+              className="flex h-6 w-full items-center pl-6 pr-3 text-left text-[13px] text-ink-100 hover:bg-brand-600 hover:text-white focus:bg-brand-600 focus:text-white focus:outline-none">
+              {tr("split.closeAll", { n: closeMenu.n })}
+            </button>
           </div>
         </div>
       )}
