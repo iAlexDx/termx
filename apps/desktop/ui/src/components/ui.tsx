@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useT } from "../i18n";
 
@@ -19,8 +19,24 @@ interface ModalProps {
   wide?: boolean;
 }
 
+/**
+ * Dentro de la ventana de Ajustes, los paneles de configuración (logs, bóveda, IA, licencia…)
+ * se muestran como una sección más: su `Modal` pinta solo el contenido. Los diálogos que esos
+ * paneles abran por dentro vuelven a ser ventanas normales.
+ */
+const EmbeddedCtx = createContext(false);
+export function Embedded({ children }: { children: ReactNode }) {
+  return <EmbeddedCtx.Provider value>{children}</EmbeddedCtx.Provider>;
+}
+
 /** Diálogo modal. Escape lo cierra. */
-export function Modal({ title, onClose, children, wide }: ModalProps) {
+export function Modal(props: ModalProps) {
+  return useContext(EmbeddedCtx)
+    ? <EmbeddedCtx.Provider value={false}><div data-embedded-panel={props.title}>{props.children}</div></EmbeddedCtx.Provider>
+    : <ModalWindow {...props} />;
+}
+
+function ModalWindow({ title, onClose, children, wide }: ModalProps) {
   const t = useT();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

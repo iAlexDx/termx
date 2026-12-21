@@ -289,6 +289,55 @@ async fn log_has_timestamps_and_no_ansi() {
     }
 }
 
+/// Botón Log de la UI: el log empieza y para con la sesión abierta; solo guarda lo que
+/// llegó mientras grababa.
+#[tokio::test]
+async fn log_can_start_and_stop_mid_session() {
+    let port = fake_device::spawn(Persona::Linux, 0).await.unwrap();
+    let dir = temp_dir();
+    let (s, mut rx) = sink();
+    let session = termx_session::open(&cfg(port), SessionOptions::default(), s)
+        .await
+        .unwrap();
+    assert!(session.info.log_path.is_none() && session.log_path().is_none());
+    let mut screen = String::new();
+    wait_text(&mut rx, &mut screen, "$ ").await;
+    session.write("antes-del-log\r").await.unwrap();
+    wait_text(&mut rx, &mut screen, "antes-del-log: command not found").await;
+
+    let path = session
+        .set_log(Some(&LogOptions::in_dir(&dir, "a mitad", true)))
+        .unwrap()
+        .expect("ruta del log");
+    assert_eq!(session.log_path().as_deref(), Some(path.as_path()));
+    session.write("durante-el-log\r").await.unwrap();
+    wait_text(&mut rx, &mut screen, "durante-el-log: command not found").await;
+    assert_eq!(session.set_log(None).unwrap(), None);
+    assert!(session.log_path().is_none());
+    session.write("despues-del-log\r").await.unwrap();
+    wait_text(&mut rx, &mut screen, "despues-del-log: command not found").await;
+
+    let text = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let t = std::fs::read_to_string(&path).unwrap_or_default();
+            if t.contains("--- log detenido") {
+                return t;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("el log no se cerró");
+    assert!(text.contains("--- TermX: admin@127.0.0.1"), "{text}");
+    assert!(text.contains("(log iniciado)"));
+    assert!(text.contains("durante-el-log"));
+    assert!(
+        !text.contains("antes-del-log") && !text.contains("despues-del-log"),
+        "{text}"
+    );
+    session.close().await;
+}
+
 /// `[AAAA-MM-DD HH:MM:SS.mmm] ` sin depender de regex.
 fn regex_lite_timestamp() -> impl Fn(&str) -> bool {
     |line: &str| {

@@ -233,3 +233,83 @@ pub fn transfer_cancel(state: State<'_, AppState>, transfer_id: u32) {
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// Carpeta de inicio del usuario (panel local de Transferencias).
+#[tauri::command]
+pub fn local_home(app: AppHandle) -> Result<String, CmdError> {
+    app.path()
+        .home_dir()
+        .map(|p| p.display().to_string())
+        .map_err(|e| CmdError::internal(e.to_string()))
+}
+
+/// Contenido de una carpeta del propio equipo, con el mismo formato que `sftp_list`.
+#[tauri::command]
+pub async fn local_list(path: String) -> Result<Listing, CmdError> {
+    tokio::task::spawn_blocking(move || list_local(&expand_home(&path)))
+        .await
+        .map_err(|e| CmdError::internal(e.to_string()))?
+}
+
+fn list_local(dir: &std::path::Path) -> Result<Listing, CmdError> {
+    use termx_sftp::{Entry, EntryKind};
+    let io = |e: std::io::Error| CmdError::new("localIo", format!("{}: {e}", dir.display()));
+    let dir = dir.canonicalize().map_err(io)?;
+    let mut entries = Vec::new();
+    for item in std::fs::read_dir(&dir).map_err(io)? {
+        let Ok(item) = item else { continue };
+        let Ok(meta) = item.metadata() else { continue };
+        let kind = if meta.is_dir() {
+            EntryKind::Dir
+        } else if meta.is_file() {
+            EntryKind::File
+        } else if meta.file_type().is_symlink() {
+            EntryKind::Link
+        } else {
+            EntryKind::Other
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        entries.push(Entry {
+            name: item.file_name().to_string_lossy().into_owned(),
+            kind,
+            size: if kind == EntryKind::Dir {
+                0
+            } else {
+                meta.len()
+            },
+            modified,
+            permissions: None,
+        });
+    }
+    entries.sort_by(|a, b| {
+        (b.kind == EntryKind::Dir)
+            .cmp(&(a.kind == EntryKind::Dir))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    // Rutas de Windows sin el prefijo `\\?\` que pone canonicalize.
+    let path = dir.display().to_string();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path).to_string();
+    Ok(Listing { path, entries })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_listing_puts_folders_first() {
+        let dir = std::env::temp_dir().join(format!("termx-local-list-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zeta")).unwrap();
+        std::fs::write(dir.join("Alfa.txt"), b"hola").unwrap();
+        std::fs::write(dir.join("beta.cfg"), b"x").unwrap();
+        let l = list_local(&dir).unwrap();
+        let names: Vec<_> = l.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["zeta", "Alfa.txt", "beta.cfg"]);
+        assert_eq!(l.entries[1].size, 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -220,8 +220,8 @@ export function SftpPanel({ sessionId, notSsh, onClose }: Props) {
 
   return (
     <aside ref={panel} aria-label={t("sftp.title")} data-testid="sftp-panel"
-      className={`relative flex w-96 shrink-0 flex-col border-l border-ink-800/80 bg-ink-900 text-sm ${dropping ? "ring-2 ring-inset ring-brand-500" : ""}`}>
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-800/80 px-4">
+      className={`relative flex min-h-0 w-full flex-1 flex-col bg-ink-900 text-sm ${dropping ? "ring-2 ring-inset ring-brand-500" : ""}`}>
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-ink-800/80 px-4">
         <span className="font-semibold tracking-tight text-ink-50">{t("sftp.title")}</span>
         <button onClick={onClose} aria-label={t("common.close")} className="grid h-6 w-6 place-items-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100"><X size={15} aria-hidden /></button>
       </div>

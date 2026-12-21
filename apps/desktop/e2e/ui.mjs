@@ -1,0 +1,230 @@
+// E2E de la interfaz nueva (columna de iconos, Ajustes, árbol con círculos, REC, SFTP, Transferencias).
+// Ver e2e/README.md.
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execSync, spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+
+const ROOT = resolve(fileURLToPath(import.meta.url), "../../../..");
+const SHOTS = process.env.SHOTS ?? "/tmp/termx-e2e/shots";
+mkdirSync(SHOTS, { recursive: true });
+
+const D = "http://127.0.0.1:4444";
+const APP = process.env.APP ?? `${ROOT}/target/debug/termx-desktop`;
+const DATA = process.env.TERMX_DATA_DIR ?? "/tmp/termx-e2e-data";
+const FAKE = `${ROOT}/target/debug/termx-fake-device`;
+let sid;
+
+async function wd(method, path, body) {
+  const r = await fetch(`${D}${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json();
+  if (j.value && j.value.error) throw new Error(`${method} ${path}: ${j.value.error} ${j.value.message}`);
+  return j.value;
+}
+const s = (p) => `/session/${sid}${p}`;
+const EL = "element-6066-11e4-a52e-4f735466cecf";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function find(using, value) {
+  const v = await wd("POST", s("/element"), { using, value });
+  return v[EL];
+}
+const css = (q) => find("css selector", q);
+const xp = (q) => find("xpath", q);
+async function waitFind(fn, ms = 10000) {
+  const t0 = Date.now();
+  let last;
+  while (Date.now() - t0 < ms) {
+    try { return await fn(); } catch (e) { last = e; await sleep(150); }
+  }
+  throw last;
+}
+const click = (el) => wd("POST", s(`/element/${el}/click`), {});
+const type = (el, text) => wd("POST", s(`/element/${el}/value`), { text });
+const exec = (script, args = []) => wd("POST", s("/execute/sync"), { script, args });
+async function shot(name) {
+  const b64 = await wd("GET", s("/screenshot"));
+  writeFileSync(`${SHOTS}/${name}.png`, Buffer.from(b64, "base64"));
+  console.log("captura", name);
+}
+const button = (text) => waitFind(() => xp(`//button[contains(normalize-space(.), "${text}")]`));
+async function setInput(el, value) {
+  // React: usar el setter nativo y disparar input.
+  await exec(`const el = arguments[0]; const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, arguments[1]);
+    el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));`, [{ [EL]: el }, value]);
+}
+const labeled = (label, tag = "input") =>
+  waitFind(() => xp(`//label[span[normalize-space(.)="${label}"]]//${tag}`));
+async function screenText() {
+  return exec(`return [...(window.__termxScreens?.values() ?? [])].map(f => f()).join("\\n---\\n")`);
+}
+async function waitScreen(needle, ms = 10000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const t = await screenText();
+    if (t.includes(needle)) return t;
+    await sleep(200);
+  }
+  throw new Error(`no apareció ${needle} en pantalla:\n${await screenText()}`);
+}
+async function typeTerminal(text) {
+  const ta = await css("main > div.flex .ring-1 .xterm-helper-textarea, main > div.flex .ring-2 .xterm-helper-textarea");
+  await type(ta, text);
+}
+/** Color de la primera celda de `needle` en el panel `i` (orden de montaje). */
+async function colorOf(needle, i = 0) {
+  return exec(`return [...(window.__termxColors?.values() ?? [])][arguments[1]]?.(arguments[0]) ?? null`, [needle, i]);
+}
+async function screenOf(i) {
+  return exec(`return [...(window.__termxScreens?.values() ?? [])][arguments[0]]?.() ?? ""`, [i]);
+}
+async function waitPane(i, needle, ms = 10000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const t = await screenOf(i);
+    if (t.includes(needle)) return t;
+    await sleep(200);
+  }
+  throw new Error(`no apareció ${needle} en el panel ${i}:\n${await screenOf(i)}`);
+}
+function expect(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+const tabs = () => exec(`return document.querySelectorAll('nav [data-testid="tab"]').length`);
+const value = (el) => exec(`return arguments[0].value`, [{ [EL]: el }]);
+const ENTER = "\uE007";
+async function answerPassword(pw = "lab") {
+  const input = await waitFind(() => xp(`//div[@role="dialog"][.//h2[contains(., "Contraseña") or contains(., "Password")]]//input[@type="password"]`), 15000);
+  await type(input, pw + ENTER);
+}
+async function trustHostKey() {
+  await waitFind(() => xp(`//h2[contains(., "Host desconocido")]`), 15000);
+  await click(await button("Confiar y guardar"));
+}
+
+
+const PORT = 2260;
+const SFTP_ROOT = "/tmp/termx-e2e-ui-sftp";
+const HOME = process.env.HOME ?? "/root";
+execSync(`rm -rf ${SFTP_ROOT} && mkdir -p ${SFTP_ROOT} && printf 'hostname LAB-RT01\\n' > ${SFTP_ROOT}/running-config.txt`);
+writeFileSync(`${HOME}/termx-e2e-subir.txt`, "subido desde Transferencias\n");
+const startFake = () => spawn(FAKE, ["--persona", "cisco", "--port", String(PORT), "--sftp-root", SFTP_ROOT], { stdio: "ignore" });
+let fake = startFake();
+const attr = (q, a) => exec(`return document.querySelector(arguments[0])?.getAttribute(arguments[1]) ?? null`, [q, a]);
+const exists = (q) => exec(`return !!document.querySelector(arguments[0])`, [q]);
+async function waitTrue(fn, msg, ms = 10000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (await fn()) return; await sleep(150); }
+  throw new Error(msg);
+}
+
+const caps = { capabilities: { alwaysMatch: { "tauri:options": { application: APP } } } };
+const sess = await wd("POST", "/session", caps);
+sid = sess.sessionId;
+try {
+  await wd("POST", s("/window/rect"), { width: 1400, height: 860 }).catch(() => {});
+  await waitFind(() => css("#root header"), 20000);
+  await exec(`localStorage.clear(); localStorage.setItem("termx.lang", "es"); location.reload();`);
+  await sleep(600);
+  await waitFind(() => css('[data-testid="empty"]'), 20000);
+  expect(!(await exists('[data-view="sftp"]')), "SFTP no debe verse sin sesión SSH");
+  await shot("ui-01-inicio");
+
+  // 1) Conectar → "Nueva conexión" con "Guardar en el árbol" y sin nombre.
+  await click(await css('[data-tool="connect"]'));
+  await type(await waitFind(() => css('[data-testid="cmd-input"]')), `ssh admin@127.0.0.1 -p ${PORT}`);
+  await click(await css('[data-testid="quick-save"]'));
+  await click(await button("Guardar y conectar"));
+  await answerPassword();
+  await trustHostKey();
+  await waitScreen("LAB-RT01", 15000);
+
+  // 2) Nombre automático: la sesión guardada como "127.0.0.1" pasa a llamarse LAB-RT01.
+  await waitTrue(() => exec(`return [...document.querySelectorAll('[role=treeitem][data-kind=session]')].some(e => e.textContent.includes("LAB-RT01"))`),
+    "el árbol no tomó el nombre del prompt");
+  await waitTrue(async () => (await attr('[role=treeitem][data-kind=session] [data-status]', "data-status")) === "up", "el círculo no está verde");
+  expect((await exec(`return document.querySelector('[data-testid=tab]').textContent`)).includes("LAB-RT01"), "la pestaña no tomó el nombre");
+
+  // 3) REC: solo mientras se graba.
+  expect(!(await exists('[data-testid="rec"]')), "REC no debe verse sin grabar");
+  await click(await css('[data-tool="log"]'));
+  await waitFind(() => css('[data-testid="rec"]'));
+  await typeTerminal("show version\r");
+  await sleep(800);
+  await shot("ui-02-sesion-rec");
+  await click(await css('[data-tool="log"]'));
+  await waitTrue(async () => !(await exists('[data-testid="rec"]')), "REC sigue visible tras parar");
+  const logs = readdirSync(`${DATA}/logs`).filter((f) => f.includes("LAB-RT01") || f.includes("127.0.0.1"));
+  expect(logs.length > 0, `no se creó el log en ${DATA}/logs`);
+  await sleep(300);
+  const logText = readFileSync(`${DATA}/logs/${logs[0]}`, "utf8");
+  expect(logText.includes("show version") && logText.includes("log detenido"), `log incompleto:\n${logText}`);
+
+  // 4) SFTP aparece en la columna de iconos con la sesión SSH conectada.
+  await click(await waitFind(() => css('[data-view="sftp"]')));
+  await waitFind(() => xp(`//*[@data-testid="sftp-panel"]//*[contains(., "running-config.txt")]`), 10000);
+  await sleep(300);
+  await shot("ui-03-sftp");
+  await click(await css('[data-view="sessions"]'));
+
+  // 5) Ajustes: idioma (solo aquí), apariencia y terminal.
+  await click(await css('[data-testid="settings-open"]'));
+  await click(await waitFind(() => css('[data-section="appearance"]')));
+  await click(await waitFind(() => css('[data-testid="set-showHost"]')));
+  await shot("ui-04-ajustes-apariencia");
+  await click(await css('[data-section="general"]'));
+  await setInput(await waitFind(() => css('[data-testid="settings-language"]')), "en");
+  await waitFind(() => xp(`//h2[normalize-space(.)="Settings"]`));
+  await shot("ui-05-settings-en");
+  await setInput(await css('[data-testid="settings-language"]'), "es");
+  await click(await css('[data-testid="settings-done"]'));
+  await waitTrue(async () => !(await exists('[data-testid="settings"]')), "Ajustes no se cerró");
+  expect(await exists('[role=treeitem] .font-mono'), "no se ve la IP bajo la sesión");
+
+  // 6) Buscador de sesiones.
+  await click(await css('[data-testid="finder-open"]'));
+  await type(await waitFind(() => css('[data-testid="finder-input"]')), "lab");
+  await waitFind(() => xp(`//*[@data-testid="finder"]//*[@role="option"][contains(., "LAB-RT01")]`));
+  await shot("ui-06-buscador");
+  await type(await css('[data-testid="finder-input"]'), "\uE00C");
+  await waitTrue(async () => !(await exists('[data-testid="finder"]')), "el buscador no se cerró");
+
+  // 7) Transferencias: SFTP sin terminal; una sola pestaña sin conectar.
+  await click(await css('[data-tool="transfers"]'));
+  await click(await css('[data-tool="transfers"]'));
+  expect(await exec(`return document.querySelectorAll('[data-testid=tab][data-kind=xfer]').length`) === 1, "solo una transferencia sin conectar");
+  await setInput(await waitFind(() => css('[data-testid="xfer-host"]')), "127.0.0.1");
+  await setInput(await css('[data-testid="xfer-user"]'), "admin");
+  await setInput(await css('[data-testid="xfer-pass"]'), "lab");
+  await setInput(await css('input[type=number][max="65535"]'), String(PORT));
+  await click(await css('[data-testid="xfer-connect"]'));
+  await waitFind(() => css('[data-testid="xfer-remote"] [data-entry="running-config.txt"]'), 15000);
+  await click(await waitFind(() => css('[data-testid="xfer-local"] [data-entry="termx-e2e-subir.txt"]')));
+  await click(await css('[data-testid="xfer-upload"]'));
+  await waitTrue(() => existsSync(`${SFTP_ROOT}/termx-e2e-subir.txt`), "no se subió el archivo", 15000);
+  await waitFind(() => css('[data-testid="xfer-queue"] [data-state="done"]'));
+  await sleep(300);
+  await shot("ui-07-transferencias");
+
+  // 8) Conexión perdida con la pestaña abierta: círculo rojo en el árbol y en la pestaña.
+  await click(await waitFind(() => css('[data-testid="tab"][data-kind="term"] button')));
+  fake.kill("SIGKILL");
+  await waitTrue(async () => (await attr('[role=treeitem][data-kind=session] [data-status]', "data-status")) === "down", "el círculo no se puso rojo", 20000);
+  await sleep(300);
+  await shot("ui-08-caida");
+  console.log("OK");
+} catch (e) {
+  console.error("FALLO:", e.message);
+  await shot("zz-fallo").catch(() => {});
+  process.exitCode = 1;
+} finally {
+  fake.kill();
+  await wd("DELETE", s("")).catch(() => {});
+}

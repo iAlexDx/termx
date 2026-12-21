@@ -12,6 +12,7 @@ import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import { useTheme } from "../theme/ThemeProvider";
 import { LineTracker } from "../newtab/commandLine";
+import { getUiSettings, useUiSettings } from "../settings/uiSettings";
 
 export interface PaneState {
   title?: string;
@@ -20,6 +21,8 @@ export interface PaneState {
   /** Datos de la conexión abierta (banner, huella, log); el texto lo arma la UI. */
   opened?: OpenedSession;
   closed?: string;
+  /** La conexión se cayó sola (no `exit` ni cierre desde TermX): círculo rojo. */
+  lost?: boolean;
   connecting?: boolean;
 }
 
@@ -80,19 +83,34 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   /** Terminal local: lo que TermX entendió de la línea en curso. */
   const [hint, setHint] = useState<{ text: string; error?: boolean } | null>(null);
 
+  const [ui] = useUiSettings();
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
+  // Ajustes › Terminal en caliente.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = ui.fontSize;
+    term.options.cursorStyle = ui.cursorStyle;
+    term.options.cursorBlink = ui.cursorBlink;
+    term.options.scrollback = ui.scrollback;
+    if (host.current && host.current.offsetWidth > 0) fitRef.current?.fit();
+  }, [ui.fontSize, ui.cursorStyle, ui.cursorBlink, ui.scrollback]);
+
   // Cambio de tema en caliente: xterm repinta con la paleta nueva.
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = themeDef.terminal;
   }, [themeDef]);
 
   useEffect(() => {
+    const ui0 = getUiSettings();
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: ui0.cursorBlink,
       fontFamily: TERMINAL_FONT,
-      fontSize: 14,
+      fontSize: ui0.fontSize,
       lineHeight: 1.15,
-      cursorStyle: "bar",
-      scrollback: 10_000,
+      cursorStyle: ui0.cursorStyle,
+      scrollback: ui0.scrollback,
       theme: themeRef.current,
     });
     termRef.current = term;
@@ -144,7 +162,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       const gen = ++generation;
       phase = "connecting";
       setClosed(null);
-      cbs.current.onState({ connecting: true, closed: undefined });
+      cbs.current.onState({ connecting: true, closed: undefined, lost: false });
       let pendingAck = 0;
       let ackTimer: number | undefined;
       const flushAck = () => {
@@ -176,7 +194,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
         phase = "closed";
         const text = reasonText(cbs.current.tr, ev.reason, ev.exitStatus);
         term.writeln(`\r\n\x1b[2m[${text}]\x1b[0m`);
-        cbs.current.onState({ closed: text, connecting: false });
+        cbs.current.onState({ closed: text, connecting: false, lost: ev.reason === "connectionLost" });
         if (ev.reason === "connectionLost" && autoReconnect && retry < RETRY_DELAYS.length) {
           const delay = RETRY_DELAYS[retry++];
           setClosed({ text, retryIn: delay });
@@ -278,6 +296,19 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
         writer.write(data);
       } else if (phase === "closed" && data === "\r") connectRef.current(); // Enter reconecta
     });
+    // Copiar al seleccionar (Ajustes › Terminal).
+    const selection = term.onSelectionChange(() => {
+      const text = term.getSelection();
+      if (uiRef.current.copyOnSelect && text) void navigator.clipboard?.writeText(text).catch(() => {});
+    });
+    // Pegar con clic derecho (Ajustes › Terminal). Si está apagado, el menú normal del sistema.
+    const el = host.current!;
+    const onContext = (e: MouseEvent) => {
+      if (!uiRef.current.rightClickPaste) return;
+      e.preventDefault();
+      void navigator.clipboard?.readText().then((text) => { if (text) term.paste(text); }).catch(() => {});
+    };
+    el.addEventListener("contextmenu", onContext);
     const resize = term.onResize(({ cols, rows }) => {
       if (sessionId.current !== null) void resizeSession(sessionId.current, cols, rows);
     });
@@ -296,6 +327,8 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       observer.disconnect();
       input.dispose();
       resize.dispose();
+      selection.dispose();
+      el.removeEventListener("contextmenu", onContext);
       if (sessionId.current !== null) void closeSession(sessionId.current);
       devText?.delete(host.current!);
       devColor?.delete(host.current!);
