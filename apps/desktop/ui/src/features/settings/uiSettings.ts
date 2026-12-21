@@ -13,6 +13,8 @@ export interface UiSettings {
   scrollback: number;
   copyOnSelect: boolean;
   rightClickPaste: boolean;
+  /** Pedir confirmación (mostrando el texto) antes de pegar varias líneas o mucho texto. */
+  pasteConfirm: boolean;
   /** Conexión: si la sesión no tiene nombre propio, se usa el hostname del prompt. */
   autoName: boolean;
   /** Apariencia */
@@ -33,6 +35,7 @@ export const UI_DEFAULTS: UiSettings = {
   scrollback: 10_000,
   copyOnSelect: false,
   rightClickPaste: false,
+  pasteConfirm: true,
   autoName: true,
   showHost: false,
   showLegend: true,
@@ -40,6 +43,12 @@ export const UI_DEFAULTS: UiSettings = {
   sidebarWidth: 272,
   dockHeight: 250,
 };
+
+/** Lo que se considera "mucho" al pegar: más de una línea o más de estos caracteres. */
+export const PASTE_CONFIRM_CHARS = 500;
+/** Líneas que se pegarían (un salto de línea final no cuenta como línea más). */
+export const pasteLines = (text: string) => text.replace(/(\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/).length;
+export const pasteNeedsConfirm = (text: string) => pasteLines(text) > 1 || text.length > PASTE_CONFIRM_CHARS;
 
 export const FONT_SIZE = { min: 10, max: 22 };
 export const SCROLLBACK = { min: 1_000, max: 200_000 };
@@ -59,7 +68,7 @@ export function sanitize(raw: Partial<UiSettings> | null): UiSettings {
   s.sidebarWidth = clamp(s.sidebarWidth, SIDEBAR.min, SIDEBAR.max, UI_DEFAULTS.sidebarWidth);
   s.dockHeight = clamp(s.dockHeight, DOCK.min, DOCK.max, UI_DEFAULTS.dockHeight);
   if (!CURSOR_STYLES.includes(s.cursorStyle)) s.cursorStyle = UI_DEFAULTS.cursorStyle;
-  for (const k of ["cursorBlink", "copyOnSelect", "rightClickPaste", "autoName", "showHost", "showLegend", "sidebarOpen"] as const) {
+  for (const k of ["cursorBlink", "copyOnSelect", "rightClickPaste", "pasteConfirm", "autoName", "showHost", "showLegend", "sidebarOpen"] as const) {
     if (typeof s[k] !== "boolean") s[k] = UI_DEFAULTS[k];
   }
   return s;

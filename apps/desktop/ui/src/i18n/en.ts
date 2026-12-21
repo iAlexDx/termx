@@ -222,6 +222,11 @@ const en: Messages = {
     privileged: "privileged",
     config: "config",
   },
+  paste: {
+    title: "Paste this text?",
+    body: "{lines} lines ({chars} characters) will be pasted. Each line is sent to the device as if you typed it and pressed Enter.",
+    ok: "Paste",
+  },
   split: {
     needSession: "Open another session first: split view uses open sessions.",
     noneOpen: "There are no other open sessions.",
@@ -980,6 +985,8 @@ const en: Messages = {
     lines: "lines",
     copyOnSelect: "Copy on select",
     rightClickPaste: "Paste on right click",
+    pasteConfirm: "Confirm before pasting several lines",
+    pasteConfirmHint: "Shows the text before pasting it when it has more than one line or more than 500 characters, like MobaXterm.",
     autoName: "Take the device name on connect",
     autoNameHint: "If the session has no name of its own, use the hostname (sysname on Huawei) shown in the prompt. Never changes a name you typed.",
     connectionNote: "Port, user, credential, keepalive, auto-reconnect, jump host and tunnels are set on each folder or session in the tree (right click › Properties): a folder's values are inherited by its sessions.",

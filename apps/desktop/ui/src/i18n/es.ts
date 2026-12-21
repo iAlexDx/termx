@@ -222,6 +222,11 @@ const es = {
     privileged: "privilegiado",
     config: "configuración",
   },
+  paste: {
+    title: "¿Pegar este texto?",
+    body: "Se van a pegar {lines} líneas ({chars} caracteres). Cada línea se envía al equipo como si la escribieras y pulsaras Enter.",
+    ok: "Pegar",
+  },
   split: {
     needSession: "Abre otra sesión primero: la vista dividida usa sesiones abiertas.",
     noneOpen: "No hay otras sesiones abiertas.",
@@ -980,6 +985,8 @@ const es = {
     lines: "líneas",
     copyOnSelect: "Copiar al seleccionar",
     rightClickPaste: "Pegar con clic derecho",
+    pasteConfirm: "Confirmar antes de pegar varias líneas",
+    pasteConfirmHint: "Muestra el texto antes de pegarlo si tiene más de una línea o más de 500 caracteres, como MobaXterm.",
     autoName: "Tomar el nombre del equipo al conectar",
     autoNameHint: "Si la sesión no tiene nombre propio, usa el hostname (sysname en Huawei) que aparece en el prompt. Nunca cambia un nombre que tú escribiste.",
     connectionNote: "Puerto, usuario, credencial, keepalive, reconexión automática, bastión y túneles se fijan en cada carpeta o sesión del árbol (clic derecho › Propiedades): lo de una carpeta lo heredan sus sesiones.",

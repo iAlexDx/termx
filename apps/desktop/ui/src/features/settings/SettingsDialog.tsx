@@ -285,7 +285,10 @@ function TerminalSection() {
       <Row label={t("settings.rightClickPaste")}>
         <Switch on={ui.rightClickPaste} onChange={(v) => set({ rightClickPaste: v })} label={t("settings.rightClickPaste")} />
       </Row>
-      <ResetButton keys={["fontSize", "cursorStyle", "cursorBlink", "scrollback", "copyOnSelect", "rightClickPaste"]} />
+      <Row label={t("settings.pasteConfirm")} hint={t("settings.pasteConfirmHint")}>
+        <Switch on={ui.pasteConfirm} onChange={(v) => set({ pasteConfirm: v })} label={t("settings.pasteConfirm")} />
+      </Row>
+      <ResetButton keys={["fontSize", "cursorStyle", "cursorBlink", "scrollback", "copyOnSelect", "rightClickPaste", "pasteConfirm"]} />
     </div>
   );
 }

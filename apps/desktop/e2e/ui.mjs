@@ -241,6 +241,16 @@ try {
   await selectTab(labTab);
   await waitFind(() => xp(`//nav//*[@data-testid="tab"][@aria-selected="true"]//*[@data-dot="up"]`));
 
+  // 4f) Pegar varias líneas pide confirmación mostrando el texto (como MobaXterm).
+  await exec(`const ta = document.querySelector('[data-pane-focused] textarea'); ta.focus();
+    const dt = new DataTransfer(); dt.setData("text/plain", "show clock\\nshow version\\n");
+    ta.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));`);
+  await waitFind(() => xp(`//*[@data-testid="paste-confirm"]//pre[contains(., "show clock")]`));
+  await sleep(200);
+  await shot("ui-03f-pegar");
+  await click(await css('[data-testid="paste-ok"]'));
+  await waitTrue(async () => !(await exists('[data-testid="paste-confirm"]')), "el diálogo de pegar no se cerró");
+
   // 4b) Scripts en la misma franja: tarjetas con descripción, "Ejecutar en <sesión>" y registro a la derecha.
   await click(await css('[data-testid="session-tools"] [data-dock="scripts"]'));
   await waitFind(() => xp(`//*[@data-script="interfaces-caidas.lua"]//*[contains(., "interfaces caídas")]`), 10000);

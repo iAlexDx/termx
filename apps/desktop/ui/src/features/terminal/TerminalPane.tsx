@@ -12,7 +12,8 @@ import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import { useTheme } from "../theme/ThemeProvider";
 import { LineTracker } from "../newtab/commandLine";
-import { getUiSettings, useUiSettings } from "../settings/uiSettings";
+import { getUiSettings, pasteLines, pasteNeedsConfirm, useUiSettings } from "../settings/uiSettings";
+import { Modal, btn, btnPrimary } from "../../components/ui";
 
 export interface PaneState {
   title?: string;
@@ -73,6 +74,8 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   themeRef.current = themeDef.terminal;
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  /** Texto que espera confirmación antes de pegarse (Ajustes › Terminal). */
+  const [pasteAsk, setPasteAsk] = useState<string | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
@@ -306,9 +309,23 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
     const onContext = (e: MouseEvent) => {
       if (!uiRef.current.rightClickPaste) return;
       e.preventDefault();
-      void navigator.clipboard?.readText().then((text) => { if (text) term.paste(text); }).catch(() => {});
+      void navigator.clipboard?.readText().then((text) => { if (text) pasteOrAsk(text); }).catch(() => {});
     };
     el.addEventListener("contextmenu", onContext);
+    // Pegar mucho texto (o varias líneas) pide confirmación mostrando lo que se va a pegar,
+    // como MobaXterm. Se intercepta antes de que el evento llegue a xterm.js.
+    const pasteOrAsk = (text: string) => {
+      if (uiRef.current.pasteConfirm && pasteNeedsConfirm(text)) setPasteAsk(text);
+      else term.paste(text);
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (!text || !uiRef.current.pasteConfirm || !pasteNeedsConfirm(text)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPasteAsk(text);
+    };
+    el.addEventListener("paste", onPaste, true);
     const resize = term.onResize(({ cols, rows }) => {
       if (sessionId.current !== null) void resizeSession(sessionId.current, cols, rows);
     });
@@ -329,6 +346,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       resize.dispose();
       selection.dispose();
       el.removeEventListener("contextmenu", onContext);
+      el.removeEventListener("paste", onPaste, true);
       if (sessionId.current !== null) void closeSession(sessionId.current);
       devText?.delete(host.current!);
       devColor?.delete(host.current!);
@@ -385,6 +403,21 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
           <button className="rounded-md bg-brand-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-500"
             onClick={() => connectRef.current()}>{t("terminal.reconnect")}</button>
         </div>
+      )}
+      {pasteAsk !== null && (
+        <Modal title={t("paste.title")} onClose={() => { setPasteAsk(null); termRef.current?.focus(); }} wide>
+          <div className="space-y-3 text-sm" data-testid="paste-confirm">
+            <p className="text-ink-300">{t("paste.body", { lines: pasteLines(pasteAsk), chars: pasteAsk.length })}</p>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-ink-800 bg-ink-950 p-3 font-mono text-xs leading-5 text-ink-100">{pasteAsk}</pre>
+            <div className="flex justify-end gap-2">
+              <button className={btn} onClick={() => { setPasteAsk(null); termRef.current?.focus(); }}>{t("common.cancel")}</button>
+              <button className={btnPrimary} autoFocus data-testid="paste-ok"
+                onClick={() => { const text = pasteAsk; setPasteAsk(null); termRef.current?.paste(text); termRef.current?.focus(); }}>
+                {t("paste.ok")}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );
