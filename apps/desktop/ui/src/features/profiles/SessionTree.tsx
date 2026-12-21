@@ -1,21 +1,38 @@
-import { ChevronRight, Folder, FolderOpen, MoreHorizontal } from "lucide-react";
-import { useState, type DragEvent, type MouseEvent } from "react";
-import { profileDelete, profileDuplicate, profileMove, type ProfileNode } from "../../ipc/profiles";
+import { shortcutHint } from "../../app/shortcuts";
+import { ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal, Plus, Search, X } from "lucide-react";
+import { useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { profileDelete, profileDuplicate, profileMove, profileUpdate, type ProfileNode } from "../../ipc/profiles";
 import { asCmdError } from "../../ipc/error";
 import { useDialogs } from "../dialogs/Dialogs";
 import { useT } from "../../i18n";
 import { errorText } from "../../i18n/errors";
-import { childrenOf, inherited } from "./tree";
+import { VENDOR_BADGES } from "../../app/vendors";
+import { useUiSettings } from "../settings/uiSettings";
+import { childrenOf } from "./tree";
 
 export type EditRequest =
   | { mode: "new"; kind: "folder" | "session"; parent: string | null }
   | { mode: "edit"; node: ProfileNode };
 
+/** Estado de una sesión guardada según sus pestañas abiertas. Sin entrada = sin abrir. */
+export type SessionStatus = "up" | "down";
+
 interface Props {
   nodes: ProfileNode[];
+  /** Por id de perfil: verde = conectada, rojo = se cayó con la pestaña abierta. */
+  status: Record<string, SessionStatus>;
+  /** Fabricante detectado en la última conexión (por id de perfil). */
+  vendors: Record<string, string>;
   onConnect: (id: string) => void;
+  /** Conecta y abre el panel SFTP bajo la terminal (solo sesiones SSH). */
+  onOpenSftp?: (id: string) => void;
+  /** Añade la sesión como panel de la pestaña activa. */
+  onOpenSplit?: (id: string) => void;
+  /** Carpeta: abre todas sus sesiones (y las de sus subcarpetas); `multi` = además Multi-Exec. */
+  onConnectAll: (ids: string[], multi: boolean) => void;
   onEdit: (req: EditRequest) => void;
   onChanged: () => void;
+  onNotice: (text: string) => void;
 }
 
 interface Menu {
@@ -24,14 +41,40 @@ interface Menu {
   node: ProfileNode | null;
 }
 
+const hostOf = (n: ProfileNode) => n.settings.host ?? n.settings.serial?.port ?? "";
+
+/** Todas las sesiones bajo una carpeta, a cualquier profundidad. */
+export function sessionsUnder(nodes: ProfileNode[], folder: string): ProfileNode[] {
+  const out: ProfileNode[] = [];
+  const walk = (parent: string) => {
+    for (const n of childrenOf(nodes, parent)) {
+      if (n.kind === "session") out.push(n);
+      else walk(n.id);
+    }
+  };
+  walk(folder);
+  return out;
+}
+
+/** Círculo de estado: verde = conectada, rojo = se cayó con la pestaña abierta, vacío = sin abrir. */
+export function StatusDot({ status, title }: { status?: SessionStatus; title?: string }) {
+  return (
+    <span title={title} data-status={status ?? "off"}
+      className={`h-2 w-2 shrink-0 rounded-full ${status === "up" ? "bg-emerald-400" : status === "down" ? "bg-red-500" : "border border-ink-500"}`} />
+  );
+}
+
 /** Árbol de sesiones: doble clic conecta, arrastrar mueve, clic derecho abre el menú. */
-export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
+export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onOpenSplit, onConnectAll, onEdit, onChanged, onNotice }: Props) {
   const t = useT();
   const dialogs = useDialogs();
+  const [ui] = useUiSettings();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
 
   const run = async (f: () => Promise<unknown>) => {
     setError(null);
@@ -66,30 +109,63 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
   };
 
   const remove = async (node: ProfileNode) => {
-    const msg = node.kind === "folder" ? t("tree.deleteFolder", { name: node.name }) : t("tree.deleteSession", { name: node.name });
-    if (await dialogs.confirm(t("tree.deleteTitle"), msg)) await run(() => profileDelete(node.id));
+    const msg = node.kind === "folder"
+      ? t("tree.deleteFolderN", { name: node.name, n: sessionsUnder(nodes, node.id).length })
+      : t("tree.deleteSession", { name: node.name });
+    if (await dialogs.confirm(t("tree.deleteTitle"), msg, { danger: true })) await run(() => profileDelete(node.id));
   };
 
-  const render = (parent: string | null, depth: number) =>
-    childrenOf(nodes, parent).map((n) => {
+  const rename = async (node: ProfileNode) => {
+    const name = await dialogs.prompt({ title: t("tree.rename"), label: t("tree.newName"), initial: node.name });
+    if (name && name.trim() && name.trim() !== node.name) await run(() => profileUpdate(node.id, name.trim(), node.settings, node.notes));
+  };
+
+  // Búsqueda: por nombre, IP o fabricante; se ven las carpetas que llevan a cada resultado.
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(() => {
+    if (!q) return null;
+    const keep = new Set<string>();
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    for (const n of nodes) {
+      if (n.kind !== "session") continue;
+      const v = vendors[n.id] ?? n.settings.device?.vendor ?? "";
+      if (`${n.name} ${hostOf(n)} ${v} ${VENDOR_BADGES[v]?.short ?? ""}`.toLowerCase().includes(q)) {
+        let cur: ProfileNode | undefined = n;
+        while (cur && !keep.has(cur.id)) { keep.add(cur.id); cur = cur.parent ? byId.get(cur.parent) : undefined; }
+      }
+    }
+    return keep;
+  }, [q, nodes, vendors]);
+
+  const render = (parent: string | null, depth: number): ReactNode[] =>
+    childrenOf(nodes, parent).filter((n) => !matches || matches.has(n.id)).map((n) => {
       const isFolder = n.kind === "folder";
-      const open = !collapsed.has(n.id);
+      const open = matches !== null || !collapsed.has(n.id);
+      const under = isFolder ? sessionsUnder(nodes, n.id) : [];
+      const live = under.filter((s) => status[s.id] === "up").length;
+      const vendor = vendors[n.id] ?? n.settings.device?.vendor;
+      const badge = vendor ? VENDOR_BADGES[vendor] : undefined;
+      const st = status[n.id];
       return (
-        <li key={n.id}>
+        <li key={n.id} role="none">
           <div
+            role="treeitem" aria-expanded={isFolder ? open : undefined} aria-selected={selected === n.id}
+            data-node={n.id} data-kind={n.kind}
             draggable
             onDragStart={(e) => e.dataTransfer.setData("text/termx-node", n.id)}
             onDragOver={(e) => { if (isFolder) { e.preventDefault(); setDropTarget(n.id); } }}
-            onDragLeave={() => setDropTarget((t) => (t === n.id ? null : t))}
+            onDragLeave={() => setDropTarget((d) => (d === n.id ? null : d))}
             onDrop={(e) => isFolder && drop(e, n.id)}
-            onClick={() => isFolder && toggle(n.id)}
+            onClick={() => { setSelected(n.id); if (isFolder) toggle(n.id); }}
             onDoubleClick={() => !isFolder && onConnect(n.id)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !isFolder) onConnect(n.id); if (e.key === "F2") void rename(n); if (e.key === "F4") onEdit({ mode: "edit", node: n }); }}
             onContextMenu={(e) => openMenu(e, n)}
-            title={isFolder ? undefined : t("tree.sessionTip", { host: n.settings.host ?? t("tree.inheritedHost") })}
-            className={`group flex cursor-default select-none items-center gap-2 rounded-md px-1.5 py-1 text-[13px] text-ink-200 transition-colors hover:bg-ink-800/80 hover:text-ink-50 ${dropTarget === n.id ? "bg-brand-900/50 ring-1 ring-inset ring-brand-500/40" : ""}`}
+            tabIndex={0}
+            title={isFolder ? t("tree.folderTip") : t("tree.sessionTip", { host: hostOf(n) || t("tree.inheritedHost") })}
+            className={`group flex cursor-default select-none items-center gap-2 rounded-md px-1.5 text-[13px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-brand-500/60 ${ui.showHost && !isFolder ? "py-1" : "py-[5px]"} ${selected === n.id ? "bg-ink-800 text-ink-50" : "text-ink-200 hover:bg-ink-800/70 hover:text-ink-50"} ${dropTarget === n.id ? "bg-brand-900/50 ring-1 ring-inset ring-brand-500/40" : ""}`}
             style={{ paddingLeft: 6 + depth * 14 }}
           >
-            <span className="grid w-3 place-items-center text-ink-500">
+            <span className="grid w-3 shrink-0 place-items-center text-ink-500">
               {isFolder && <ChevronRight size={12} aria-hidden className={`transition-transform ${open ? "rotate-90" : ""}`} />}
             </span>
             {isFolder ? (
@@ -97,25 +173,83 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
                 : <Folder size={15} aria-hidden className="shrink-0 text-amber-300/80" />
             ) : (
               <span className="grid h-[15px] w-[15px] shrink-0 place-items-center">
-                <span className="h-2 w-2 rounded-full ring-2 ring-ink-900" style={{ background: n.settings.color ?? (inherited(nodes, n.parent, "color")?.value as string | undefined) ?? "#636d81" }} />
+                <StatusDot status={st} title={t(st === "up" ? "tree.status.up" : st === "down" ? "tree.status.down" : "tree.status.off")} />
               </span>
             )}
-            <span className="flex-1 truncate">{n.name}</span>
-            <button className="hidden rounded-md p-0.5 text-ink-500 hover:bg-ink-700 hover:text-ink-100 group-hover:block"
-              aria-label={t("tree.options")} onClick={(e) => openMenu(e, n)}><MoreHorizontal size={14} aria-hidden /></button>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{n.name}</span>
+              {ui.showHost && !isFolder && hostOf(n) && (
+                <span className="block truncate font-mono text-[11px] text-ink-500">{hostOf(n)}</span>
+              )}
+            </span>
+            {isFolder && under.length > 0 && (
+              <span className="shrink-0 text-[11px] tabular-nums text-ink-500" title={t("tree.liveOfTotal", { live, n: under.length })}>
+                {live > 0 && <span className="text-emerald-400">{live}</span>}{live > 0 && " / "}{under.length}
+              </span>
+            )}
+            {badge && (
+              <span className="shrink-0 rounded px-1 py-px text-[9.5px] font-semibold tracking-wide group-hover:hidden"
+                style={{ color: badge.color, background: `${badge.color}1f` }}>{badge.short}</span>
+            )}
+            <button className="hidden shrink-0 rounded-md p-0.5 text-ink-500 hover:bg-ink-700 hover:text-ink-100 group-hover:block"
+              aria-label={t("tree.actionsOf", { name: n.name })} title={t("tree.moreActions")}
+              onClick={(e) => openMenu(e, n)}><MoreHorizontal size={14} aria-hidden /></button>
           </div>
-          {isFolder && open && <ul>{render(n.id, depth + 1)}</ul>}
+          {isFolder && open && <ul role="group">{render(n.id, depth + 1)}</ul>}
         </li>
       );
     });
 
-  const item = (label: string, action: () => void, danger = false) => (
-    <button className={`block w-full rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${danger ? "text-red-400 hover:bg-red-500/10" : "text-ink-200 hover:bg-ink-700/70 hover:text-ink-50"}`}
-      onClick={() => { setMenu(null); action(); }}>{label}</button>
+  // Menú de escritorio clásico: filas de 24 px, la acción por defecto en negrita, atajo en gris
+  // a la derecha y la fila entera del color de marca al pasar el ratón.
+  const item = (label: string, action: () => void, opts: { keys?: string; bold?: boolean } = {}) => (
+    <button role="menuitem" className={`group flex h-6 w-full items-center justify-between gap-8 pl-6 pr-3 text-left text-[13px] text-ink-100 hover:bg-brand-600 hover:text-white focus:bg-brand-600 focus:text-white focus:outline-none ${opts.bold ? "font-semibold" : ""}`}
+      onClick={() => { setMenu(null); action(); }}>
+      <span>{label}</span>
+      {opts.keys && <kbd className="font-sans text-[11px] font-normal text-ink-500 group-hover:text-white/80 group-focus:text-white/80">{opts.keys}</kbd>}
+    </button>
   );
+  const sep = <div className="my-1 h-px bg-ink-700" role="separator" />;
 
-  const folderFor = (node: ProfileNode | null) =>
-    node === null ? null : node.kind === "folder" ? node.id : node.parent;
+  const menuBody = (node: ProfileNode | null) => {
+    if (node === null) {
+      return (<>
+        {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: null }), { bold: true })}
+        {item(t("tree.newFolderHere"), () => onEdit({ mode: "new", kind: "folder", parent: null }))}
+      </>);
+    }
+    if (node.kind === "folder") {
+      const ids = sessionsUnder(nodes, node.id).map((s) => s.id);
+      return (<>
+        {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: node.id }), { bold: true })}
+        {item(t("tree.newSubfolder"), () => onEdit({ mode: "new", kind: "folder", parent: node.id }))}
+        {ids.length > 0 && sep}
+        {ids.length > 0 && item(t("tree.connectAll"), () => onConnectAll(ids, false))}
+        {ids.length > 0 && item(t("tree.connectAllMulti"), () => onConnectAll(ids, true))}
+        {sep}
+        {item(t("tree.folderProps"), () => onEdit({ mode: "edit", node }), { keys: "F4" })}
+        {item(t("tree.rename"), () => void rename(node), { keys: "F2" })}
+        {node.parent && item(t("tree.moveRoot"), () => run(() => profileMove(node.id, null, null)))}
+        {sep}
+        {item(t("tree.deleteFolder_"), () => void remove(node))}
+      </>);
+    }
+    return (<>
+      {item(t("tree.connect"), () => onConnect(node.id), { keys: "Enter", bold: true })}
+      {onOpenSplit && item(t("tree.openSplit"), () => onOpenSplit(node.id))}
+      {onOpenSftp && (node.settings.protocol ?? "ssh") === "ssh" && !node.settings.serial && item(t("tree.openSftp"), () => onOpenSftp(node.id), { keys: shortcutHint("sftp") })}
+      {sep}
+      {item(t("tree.edit"), () => onEdit({ mode: "edit", node }), { keys: "F4" })}
+      {item(t("tree.duplicate"), () => run(() => profileDuplicate(node.id)))}
+      {hostOf(node) && item(t("tree.copyAddress"), () => {
+        void navigator.clipboard?.writeText(hostOf(node)).then(() => onNotice(t("tree.copied", { text: hostOf(node) }))).catch(() => {});
+      })}
+      {item(t("tree.rename"), () => void rename(node), { keys: "F2" })}
+      {node.parent && item(t("tree.moveRoot"), () => run(() => profileMove(node.id, null, null)))}
+      {sep}
+      {item(t("common.delete"), () => void remove(node))}
+    </>);
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col"
@@ -123,35 +257,48 @@ export function SessionTree({ nodes, onConnect, onEdit, onChanged }: Props) {
       onDragOver={(e) => { e.preventDefault(); setDropTarget("__root"); }}
       onDragLeave={() => setDropTarget(null)}
       onDrop={(e) => drop(e, null)}>
-      <div className="flex items-center justify-between px-4 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+      <div className="flex h-10 shrink-0 items-center justify-between pl-4 pr-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
         <span>{t("tree.title")}</span>
-        <span className="flex gap-1 font-medium normal-case tracking-normal">
-          <button className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newFolderTip")}
-            onClick={() => onEdit({ mode: "new", kind: "folder", parent: null })}>{t("tree.addFolder")}</button>
-          <button className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newSessionTip")}
-            onClick={() => onEdit({ mode: "new", kind: "session", parent: null })}>{t("tree.addSession")}</button>
+        <span className="flex gap-0.5">
+          <button className="grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newFolderTip")}
+            aria-label={t("tree.newFolderTip")} onClick={() => onEdit({ mode: "new", kind: "folder", parent: null })}><FolderPlus size={15} aria-hidden /></button>
+          <button className="grid h-7 w-7 place-items-center rounded-md transition-colors hover:bg-ink-800 hover:text-ink-200" title={t("tree.newSessionTip")}
+            aria-label={t("tree.newSessionTip")} data-testid="tree-new-session"
+            onClick={() => onEdit({ mode: "new", kind: "session", parent: null })}><Plus size={16} aria-hidden /></button>
         </span>
       </div>
-      {error && <p className="px-2 text-xs text-red-400">{error}</p>}
-      <ul className={`min-h-0 flex-1 overflow-auto px-2 pb-4 ${dropTarget === "__root" ? "bg-brand-950/30" : ""}`}>
+      <div className="px-3 pb-2">
+        <label className="flex items-center gap-2 rounded-md border border-ink-700/70 bg-ink-950/50 px-2.5 py-1.5 text-xs text-ink-500 focus-within:border-brand-500">
+          <Search size={13} aria-hidden />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("tree.searchPh")} aria-label={t("tree.search")}
+            data-testid="tree-search" className="min-w-0 flex-1 bg-transparent text-ink-100 outline-none placeholder:text-ink-500"
+            onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} />
+          {query && <button onClick={() => setQuery("")} aria-label={t("common.close")} className="text-ink-500 hover:text-ink-200"><X size={12} aria-hidden /></button>}
+        </label>
+      </div>
+      {error && <p className="px-3 pb-1 text-xs text-red-400">{error}</p>}
+      <ul role="tree" aria-label={t("tree.title")} className={`min-h-0 flex-1 overflow-auto px-2 pb-3 ${dropTarget === "__root" ? "bg-brand-950/30" : ""}`}>
         {nodes.length === 0 && (
           <li className="mx-1 mt-2 rounded-lg border border-dashed border-ink-700/80 px-3 py-4 text-xs leading-relaxed text-ink-500">
             {t("tree.empty")}
           </li>
         )}
         {render(null, 0)}
+        {matches && matches.size === 0 && <li className="px-3 py-3 text-xs text-ink-500">{t("tree.noMatch", { q: query })}</li>}
       </ul>
+      {ui.showLegend && nodes.length > 0 && (
+        <div className="flex shrink-0 items-center gap-3 border-t border-ink-800/80 px-4 py-2 text-[11px] text-ink-500" data-testid="tree-legend">
+          <span className="flex items-center gap-1.5"><StatusDot status="up" />{t("tree.status.up")}</span>
+          <span className="flex items-center gap-1.5"><StatusDot status="down" />{t("tree.status.down")}</span>
+          <span className="flex items-center gap-1.5"><StatusDot />{t("tree.status.off")}</span>
+        </div>
+      )}
       {menu && (
         <div className="fixed inset-0 z-50" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}>
-          <div className="absolute min-w-48 rounded-lg border border-ink-700/80 bg-ink-800/95 p-1 shadow-xl shadow-black/50 backdrop-blur"
-            style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()}>
-            {menu.node?.kind === "session" && item(t("tree.connect"), () => onConnect(menu.node!.id))}
-            {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: folderFor(menu.node) }))}
-            {item(t("tree.newFolderHere"), () => onEdit({ mode: "new", kind: "folder", parent: folderFor(menu.node) }))}
-            {menu.node && item(t("tree.edit"), () => onEdit({ mode: "edit", node: menu.node! }))}
-            {menu.node && item(t("tree.duplicate"), () => run(() => profileDuplicate(menu.node!.id)))}
-            {menu.node?.parent && item(t("tree.moveRoot"), () => run(() => profileMove(menu.node!.id, null, null)))}
-            {menu.node && item(t("common.delete"), () => remove(menu.node!), true)}
+          <div role="menu" className="absolute min-w-[220px] overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl shadow-black/50"
+            style={{ left: Math.min(menu.x, window.innerWidth - 250), top: Math.min(menu.y, window.innerHeight - 340) }}
+            onMouseDown={(e) => e.stopPropagation()}>
+            {menuBody(menu.node)}
           </div>
         </div>
       )}

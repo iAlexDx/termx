@@ -122,8 +122,8 @@ export default function CopilotPanel({ model, session, explainRequest, onOpenSet
 
   return (
     <aside aria-label={t("ai.copilot")} data-testid="copilot-panel"
-      className="flex w-96 shrink-0 flex-col border-l border-ink-800/80 bg-ink-900 text-sm">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-800/80 px-4">
+      className="flex min-h-0 w-full flex-1 flex-col bg-ink-900 text-sm">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-ink-800/80 px-4">
         <span className="font-semibold tracking-tight text-ink-50">{t("ai.copilot")}</span>
         <span className="flex items-center gap-2">
           <button onClick={onOpenSettings} className="inline-flex items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-xs text-ink-400 hover:bg-ink-800 hover:text-ink-100"

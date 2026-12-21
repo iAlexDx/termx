@@ -12,6 +12,8 @@ import { useT, type Translate } from "../../i18n";
 import { errorText } from "../../i18n/errors";
 import { useTheme } from "../theme/ThemeProvider";
 import { LineTracker } from "../newtab/commandLine";
+import { getUiSettings, setUiSettings, pasteLines, pasteNeedsConfirm, useUiSettings } from "../settings/uiSettings";
+import { Modal, btn, btnPrimary } from "../../components/ui";
 
 export interface PaneState {
   title?: string;
@@ -20,11 +22,15 @@ export interface PaneState {
   /** Datos de la conexión abierta (banner, huella, log); el texto lo arma la UI. */
   opened?: OpenedSession;
   closed?: string;
+  /** La conexión se cayó sola (no `exit` ni cierre desde TermX): círculo rojo. */
+  lost?: boolean;
   connecting?: boolean;
 }
 
 interface Props {
   target: Target;
+  /** Nombre de la sesión (diálogo de confirmación al pegar). */
+  name?: string;
   /** Reconectar solo si la conexión se pierde (no tras `exit`). */
   autoReconnect: boolean;
   active: boolean;
@@ -62,7 +68,7 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
 const TERMINAL_FONT = "'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace";
 
 
-export function TerminalPane({ target, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
+export function TerminalPane({ target, name, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
   const dialogs = useDialogs();
   const t = useT();
   const { def: themeDef } = useTheme();
@@ -70,6 +76,9 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   themeRef.current = themeDef.terminal;
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  /** Texto que espera confirmación antes de pegarse (Ajustes › Terminal). */
+  const [pasteAsk, setPasteAsk] = useState<string | null>(null);
+  const [pasteNever, setPasteNever] = useState(false);
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
@@ -80,19 +89,34 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
   /** Terminal local: lo que TermX entendió de la línea en curso. */
   const [hint, setHint] = useState<{ text: string; error?: boolean } | null>(null);
 
+  const [ui] = useUiSettings();
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
+  // Ajustes › Terminal en caliente.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = ui.fontSize;
+    term.options.cursorStyle = ui.cursorStyle;
+    term.options.cursorBlink = ui.cursorBlink;
+    term.options.scrollback = ui.scrollback;
+    if (host.current && host.current.offsetWidth > 0) fitRef.current?.fit();
+  }, [ui.fontSize, ui.cursorStyle, ui.cursorBlink, ui.scrollback]);
+
   // Cambio de tema en caliente: xterm repinta con la paleta nueva.
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = themeDef.terminal;
   }, [themeDef]);
 
   useEffect(() => {
+    const ui0 = getUiSettings();
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: ui0.cursorBlink,
       fontFamily: TERMINAL_FONT,
-      fontSize: 14,
+      fontSize: ui0.fontSize,
       lineHeight: 1.15,
-      cursorStyle: "bar",
-      scrollback: 10_000,
+      cursorStyle: ui0.cursorStyle,
+      scrollback: ui0.scrollback,
       theme: themeRef.current,
     });
     termRef.current = term;
@@ -144,7 +168,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       const gen = ++generation;
       phase = "connecting";
       setClosed(null);
-      cbs.current.onState({ connecting: true, closed: undefined });
+      cbs.current.onState({ connecting: true, closed: undefined, lost: false });
       let pendingAck = 0;
       let ackTimer: number | undefined;
       const flushAck = () => {
@@ -176,7 +200,7 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
         phase = "closed";
         const text = reasonText(cbs.current.tr, ev.reason, ev.exitStatus);
         term.writeln(`\r\n\x1b[2m[${text}]\x1b[0m`);
-        cbs.current.onState({ closed: text, connecting: false });
+        cbs.current.onState({ closed: text, connecting: false, lost: ev.reason === "connectionLost" });
         if (ev.reason === "connectionLost" && autoReconnect && retry < RETRY_DELAYS.length) {
           const delay = RETRY_DELAYS[retry++];
           setClosed({ text, retryIn: delay });
@@ -278,6 +302,33 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
         writer.write(data);
       } else if (phase === "closed" && data === "\r") connectRef.current(); // Enter reconecta
     });
+    // Copiar al seleccionar (Ajustes › Terminal).
+    const selection = term.onSelectionChange(() => {
+      const text = term.getSelection();
+      if (uiRef.current.copyOnSelect && text) void navigator.clipboard?.writeText(text).catch(() => {});
+    });
+    // Pegar con clic derecho (Ajustes › Terminal). Si está apagado, el menú normal del sistema.
+    const el = host.current!;
+    const onContext = (e: MouseEvent) => {
+      if (!uiRef.current.rightClickPaste) return;
+      e.preventDefault();
+      void navigator.clipboard?.readText().then((text) => { if (text) pasteOrAsk(text); }).catch(() => {});
+    };
+    el.addEventListener("contextmenu", onContext);
+    // Pegar mucho texto (o varias líneas) pide confirmación mostrando lo que se va a pegar,
+    // como MobaXterm. Se intercepta antes de que el evento llegue a xterm.js.
+    const pasteOrAsk = (text: string) => {
+      if (uiRef.current.pasteConfirm && pasteNeedsConfirm(text, uiRef.current.pasteConfirmLines)) setPasteAsk(text);
+      else term.paste(text);
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (!text || !uiRef.current.pasteConfirm || !pasteNeedsConfirm(text, uiRef.current.pasteConfirmLines)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPasteAsk(text);
+    };
+    el.addEventListener("paste", onPaste, true);
     const resize = term.onResize(({ cols, rows }) => {
       if (sessionId.current !== null) void resizeSession(sessionId.current, cols, rows);
     });
@@ -296,6 +347,9 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
       observer.disconnect();
       input.dispose();
       resize.dispose();
+      selection.dispose();
+      el.removeEventListener("contextmenu", onContext);
+      el.removeEventListener("paste", onPaste, true);
       if (sessionId.current !== null) void closeSession(sessionId.current);
       devText?.delete(host.current!);
       devColor?.delete(host.current!);
@@ -352,6 +406,31 @@ export function TerminalPane({ target, autoReconnect, active, focused, onFocus, 
           <button className="rounded-md bg-brand-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-500"
             onClick={() => connectRef.current()}>{t("terminal.reconnect")}</button>
         </div>
+      )}
+      {pasteAsk !== null && (
+        <Modal title={t("paste.title", { lines: pasteLines(pasteAsk), session: name ?? "" })} onClose={() => { setPasteAsk(null); termRef.current?.focus(); }} wide>
+          <div className="space-y-3 text-sm" data-testid="paste-confirm">
+            <p className="text-ink-300">{t("paste.body", { chars: pasteAsk.length })}</p>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-ink-800 bg-ink-950 p-3 font-mono text-xs leading-5 text-ink-100">{pasteAsk}</pre>
+            <div className="flex items-center justify-end gap-2">
+              <label className="mr-auto flex items-center gap-2 text-xs text-ink-400">
+                <input type="checkbox" checked={pasteNever} onChange={(e) => setPasteNever(e.target.checked)} data-testid="paste-never" />
+                {t("paste.never")}
+              </label>
+              <button className={btn} onClick={() => { setPasteAsk(null); termRef.current?.focus(); }}>{t("common.cancel")}</button>
+              <button className={btnPrimary} autoFocus data-testid="paste-ok"
+                onClick={() => {
+                  const text = pasteAsk;
+                  setPasteAsk(null);
+                  if (pasteNever) setUiSettings({ pasteConfirm: false });
+                  termRef.current?.paste(text);
+                  termRef.current?.focus();
+                }}>
+                {t("paste.ok")}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

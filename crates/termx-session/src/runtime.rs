@@ -2,6 +2,7 @@
 
 use bytes::Bytes;
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -174,6 +175,10 @@ pub struct SessionHandle {
     /// Copia de la salida cruda para quien la pida (scripts). Débil: al terminar el bucle de
     /// salida los suscriptores reciben `Closed`.
     output: broadcast::WeakSender<Bytes>,
+    /// Log en disco; se puede empezar o parar con la sesión abierta ([`Self::set_log`]).
+    logger: Arc<Mutex<Option<SessionLogger>>>,
+    /// Primera línea del log (`--- TermX: conectado a …`), también al empezar a mitad.
+    log_header: String,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -355,8 +360,9 @@ pub async fn open_target(
         log_error,
     };
     if let Some(l) = &logger {
-        l.note(header);
+        l.note(header.clone());
     }
+    let logger = Arc::new(Mutex::new(logger));
     let fingerprint = FingerprintHandle::spawn(opts.manual_hint);
     if protocol == Protocol::Ssh {
         fingerprint.set_banner(&info.banner).await;
@@ -371,7 +377,7 @@ pub async fn open_target(
         events,
         Taps {
             fp: fingerprint.clone(),
-            logger,
+            logger: logger.clone(),
             flow: opts.flow_control.then(|| flow.clone()),
             output,
         },
@@ -388,6 +394,8 @@ pub async fn open_target(
         fingerprint,
         flow,
         output: output_weak,
+        logger,
+        log_header: header,
         stop: Mutex::new(Some(stop_tx)),
         task: Mutex::new(Some(task)),
     })
@@ -396,7 +404,8 @@ pub async fn open_target(
 /// Copias de la salida fuera del camino a pantalla, y control de flujo.
 struct Taps {
     fp: FingerprintHandle,
-    logger: Option<SessionLogger>,
+    /// Sin contención: solo lo toma el bucle de salida, salvo al empezar o parar el log.
+    logger: Arc<Mutex<Option<SessionLogger>>>,
     flow: Option<Arc<Flow>>,
     /// Sin suscriptores no cuesta nada más que comprobar un contador.
     output: broadcast::Sender<Bytes>,
@@ -406,7 +415,9 @@ impl Taps {
     fn push(&self, batch: &mut Vec<u8>, chunk: Bytes) {
         batch.extend_from_slice(&chunk);
         self.fp.observe(&chunk);
-        if let Some(l) = &self.logger {
+        if let Ok(l) = self.logger.lock()
+            && let Some(l) = l.as_ref()
+        {
             l.record(&chunk);
         }
         if self.output.receiver_count() > 0 {
@@ -534,7 +545,9 @@ async fn output_loop(
     };
     flush_paint(&mut paint, &taps, &mut sink);
     closer.close().await;
-    if let Some(l) = &taps.logger {
+    if let Ok(mut l) = taps.logger.lock()
+        && let Some(l) = l.take()
+    {
         l.note(format!(
             "--- sesión cerrada ({reason:?}, exit {exit_status:?})"
         ));
@@ -564,6 +577,37 @@ async fn wait_drained(flow: &Flow) {
 }
 
 impl SessionHandle {
+    /// Empieza (`Some`) o para (`None`) el log con la sesión abierta. Devuelve la ruta del
+    /// archivo nuevo. Parar suelta el escritor, que vacía su cola y cierra el archivo.
+    pub fn set_log(&self, opts: Option<&LogOptions>) -> std::io::Result<Option<PathBuf>> {
+        let next = match opts {
+            Some(o) => {
+                let l = SessionLogger::start(o)?;
+                l.note(format!("{} (log iniciado)", self.log_header));
+                Some(l)
+            }
+            None => None,
+        };
+        let path = next.as_ref().map(|l| l.path().to_path_buf());
+        let mut cur = self
+            .logger
+            .lock()
+            .map_err(|_| std::io::Error::other("lock envenenado"))?;
+        if let Some(old) = cur.take() {
+            old.note("--- log detenido");
+        }
+        *cur = next;
+        Ok(path)
+    }
+
+    /// Ruta del log activo, si se está grabando.
+    pub fn log_path(&self) -> Option<PathBuf> {
+        self.logger
+            .lock()
+            .ok()
+            .and_then(|l| l.as_ref().map(|l| l.path().to_path_buf()))
+    }
+
     /// Teclado, pegado o snippet → PTY / socket / puerto.
     pub async fn write(&self, data: impl Into<Bytes>) -> Result<(), SessionError> {
         let data: Bytes = data.into();

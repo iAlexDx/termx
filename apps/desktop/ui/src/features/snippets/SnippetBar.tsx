@@ -43,6 +43,55 @@ export function SnippetBar({ snippets, vendor, canSend, onSend, onEdit }: BarPro
   );
 }
 
+/**
+ * Snippets en la barra lateral: tarjetas con el comando y "Enviar". Por defecto solo los del
+ * fabricante de la pestaña (o los que valen para todos); clic derecho o el lápiz editan.
+ */
+export function SnippetList({ snippets, vendor, canSend, multi, onSend, onEdit }: BarProps & { multi: boolean }) {
+  const t = useT();
+  const [onlyVendor, setOnlyVendor] = useState(true);
+  const shown = onlyVendor ? snippets.filter((s) => appliesTo(s, vendor)) : snippets;
+  const chip = (on: boolean) => `rounded-full px-2.5 py-0.5 text-xs transition-colors ${on ? "bg-brand-500/15 text-brand-200 ring-1 ring-inset ring-brand-500/40" : "text-ink-400 ring-1 ring-inset ring-ink-700 hover:text-ink-200"}`;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="snippet-list">
+      <div role="group" aria-label={t("snippets.filter")} className="flex shrink-0 items-center gap-1.5 px-3 pb-2">
+        <button aria-pressed={onlyVendor} className={chip(onlyVendor)} onClick={() => setOnlyVendor(true)}>
+          {vendor ? t("snippets.forVendor", { name: VENDOR_NAMES[vendor] ?? vendor }) : t("snippets.forThis")}
+        </button>
+        <button aria-pressed={!onlyVendor} className={chip(!onlyVendor)} onClick={() => setOnlyVendor(false)}>{t("snippets.all")}</button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-2 overflow-auto px-3 pb-3">
+        {snippets.length === 0 && <p className="rounded-lg border border-dashed border-ink-700/80 px-3 py-4 text-xs text-ink-500">{t("snippets.empty")}</p>}
+        {snippets.length > 0 && shown.length === 0 && <p className="px-1 py-2 text-xs text-ink-500">{t("snippets.noneForVendor")}</p>}
+        {shown.map((s) => (
+          <div key={s.id} onContextMenu={(e) => { e.preventDefault(); onEdit(s); }}
+            className="group rounded-lg border border-ink-800 bg-ink-950/40 p-2.5 transition-colors hover:border-ink-700">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-100">{s.name}</span>
+              {s.vendors.length > 0 && <span className="shrink-0 text-[10.5px] text-ink-500">{s.vendors.map((v) => VENDOR_NAMES[v] ?? v).join(", ")}</span>}
+            </div>
+            <code className="mt-1.5 block max-h-16 overflow-hidden whitespace-pre-wrap break-all rounded bg-ink-950 px-2 py-1 font-mono text-[11.5px] text-ink-300">{s.text}</code>
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <button onClick={() => onEdit(s)} className="rounded-md px-2 py-0.5 text-xs text-ink-500 opacity-0 transition hover:bg-ink-800 hover:text-ink-200 group-hover:opacity-100">
+                {t("snippets.edit")}
+              </button>
+              <button disabled={!canSend} onClick={() => onSend(s)} title={canSend ? t("snippets.tip") : t("snippets.noSession")}
+                className="rounded-md bg-brand-600 px-2.5 py-0.5 text-xs font-medium text-white transition-colors hover:bg-brand-500 disabled:opacity-40">
+                {multi ? t("snippets.sendAll") : t("snippets.send")}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="shrink-0 border-t border-ink-800/80 p-2">
+        <button onClick={() => onEdit(null)} className="w-full rounded-md px-2 py-1.5 text-left text-xs text-ink-400 transition-colors hover:bg-ink-800 hover:text-ink-100">
+          {t("snippets.add")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface EditorProps {
   /** `null` = nuevo. */
   snippet: Snippet | null;

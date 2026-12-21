@@ -59,3 +59,7 @@ export function parentRemote(path: string) {
   const i = p.lastIndexOf("/");
   return i <= 0 ? "/" : p.slice(0, i);
 }
+
+/** Panel local de Transferencias: carpeta de inicio y contenido de una carpeta del equipo. */
+export const localHome = () => invoke<string>("local_home");
+export const localList = (path: string) => invoke<Listing>("local_list", { path });
