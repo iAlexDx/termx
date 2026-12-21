@@ -116,6 +116,28 @@ struct Plan {
     target: termx_session::Target,
     opts: SessionOptions,
     tunnels: Vec<TunnelSpec>,
+    /// Cómo nombrar el log si se enciende con la sesión abierta (botón Log).
+    log_recipe: Option<LogRecipe>,
+}
+
+/// Lo necesario para abrir un log a mitad de sesión: la plantilla se evalúa en ese
+/// momento (fecha y hora de inicio del log, no de la conexión).
+#[derive(Debug, Clone)]
+pub struct LogRecipe {
+    pub cfg: LogConfig,
+    pub default_dir: PathBuf,
+    pub vars: NameVars,
+}
+
+impl LogRecipe {
+    pub fn options(&self) -> Result<termx_session::LogOptions, CmdError> {
+        let cfg = LogConfig {
+            enabled: true,
+            ..self.cfg.clone()
+        };
+        logging::log_options(&cfg, &self.vars, &self.default_dir)?
+            .ok_or_else(|| CmdError::internal("log sin opciones"))
+    }
 }
 
 fn base_opts(cols: u32, rows: u32) -> SessionOptions {
@@ -285,11 +307,12 @@ fn profile_plan(
     (global_log, default_log_dir): (&LogConfig, PathBuf),
     opts: SessionOptions,
 ) -> Result<Plan, CmdError> {
-    let log = logging::log_options(
-        &logging::effective(global_log, &r),
-        &logging::profile_vars(&r),
-        &default_log_dir,
-    )?;
+    let recipe = LogRecipe {
+        cfg: logging::effective(global_log, &r),
+        default_dir: default_log_dir,
+        vars: logging::profile_vars(&r),
+    };
+    let log = logging::log_options(&recipe.cfg, &recipe.vars, &recipe.default_dir)?;
     let opts = SessionOptions {
         manual_hint: r.device,
         log,
@@ -327,6 +350,7 @@ fn profile_plan(
         } else {
             Vec::new()
         },
+        log_recipe: Some(recipe),
     })
 }
 
@@ -338,8 +362,10 @@ struct Quick {
     user: String,
     auth: Option<AuthRequest>,
     legacy: bool,
-    /// Ajuste global de logs y carpeta de TermX, si se pidió log.
-    log: Option<(LogConfig, PathBuf)>,
+    /// Se pidió log al conectar.
+    log: bool,
+    /// Ajuste global de logs y carpeta de TermX.
+    log_global: (LogConfig, PathBuf),
     jumps: Vec<SshConfig>,
     serial: Option<SerialSettings>,
 }
@@ -354,28 +380,24 @@ fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
         _ if q.user.is_empty() => q.host.clone(),
         _ => format!("{}@{}", q.user, q.host),
     };
-    let log = match &q.log {
-        Some((cfg, default_dir)) => {
-            let vars = NameVars {
-                session: label.clone(),
-                host: if q.protocol == Protocol::Serial {
-                    label.clone()
-                } else {
-                    q.host.clone()
-                },
-                user: q.user.clone(),
-                port: (q.protocol != Protocol::Serial && q.port != 0).then_some(q.port),
-                protocol: q.protocol.as_str().into(),
-                folders: Vec::new(),
-            };
-            let cfg = LogConfig {
-                enabled: true,
-                ..cfg.clone()
-            };
-            logging::log_options(&cfg, &vars, default_dir)?
-        }
-        None => None,
+    let vars = NameVars {
+        session: label.clone(),
+        host: if q.protocol == Protocol::Serial {
+            label.clone()
+        } else {
+            q.host.clone()
+        },
+        user: q.user.clone(),
+        port: (q.protocol != Protocol::Serial && q.port != 0).then_some(q.port),
+        protocol: q.protocol.as_str().into(),
+        folders: Vec::new(),
     };
+    let recipe = LogRecipe {
+        cfg: q.log_global.0.clone(),
+        default_dir: q.log_global.1.clone(),
+        vars,
+    };
+    let log = if q.log { Some(recipe.options()?) } else { None };
     let opts = SessionOptions { log, ..opts };
     let needs_host = || {
         if q.host.is_empty() {
@@ -433,6 +455,7 @@ fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
         target,
         opts,
         tunnels: Vec::new(),
+        log_recipe: Some(recipe),
     })
 }
 
@@ -475,7 +498,8 @@ impl ConnectRequest {
                         user: user.trim().to_string(),
                         auth,
                         legacy,
-                        log: log.then(|| (global_log.clone(), state.paths.logs())),
+                        log,
+                        log_global: (global_log.clone(), state.paths.logs()),
                         jumps,
                         serial,
                     },
@@ -489,6 +513,7 @@ impl ConnectRequest {
                 // Sin resaltado: la salida de la shell propia ya trae sus colores.
                 opts: base_opts(self.cols, self.rows),
                 tunnels: Vec::new(),
+                log_recipe: None,
             }),
             TargetRequest::Profile {
                 id,
@@ -544,6 +569,7 @@ pub async fn open_session(
         mut target,
         opts,
         tunnels,
+        log_recipe,
     } = request.plan(&state)?;
     match &target {
         termx_session::Target::Telnet { .. } => {
@@ -581,7 +607,9 @@ pub async fn open_session(
     let profile_hint = opts.manual_hint;
     let session = termx_session::open_target(target, opts, sink).await?;
     let info = session.info.clone();
-    let live = Arc::new(LiveSession::new(session, profile_hint));
+    let mut live = LiveSession::new(session, profile_hint);
+    live.log_recipe = log_recipe;
+    let live = Arc::new(live);
     let (tunnels, tunnel_errors) = open_profile_tunnels(&state, &live, tunnels).await;
     let id = state.insert(live);
     Ok(OpenedSession {
@@ -657,6 +685,29 @@ pub async fn session_set_vendor(
     };
     s.set_manual_hint(hint).await;
     Ok(())
+}
+
+/// Botón Log: empieza o para de grabar la sesión abierta. Devuelve la ruta del log activo
+/// (`None` = parado). La terminal local no graba.
+#[tauri::command]
+pub async fn session_log(
+    state: State<'_, AppState>,
+    id: SessionId,
+    on: bool,
+) -> Result<Option<String>, CmdError> {
+    let s = session(&state, id)?;
+    let opts = if on {
+        let recipe = s
+            .log_recipe
+            .as_ref()
+            .ok_or_else(|| CmdError::new("logUnavailable", "esta sesión no graba log"))?;
+        Some(recipe.options()?)
+    } else {
+        None
+    };
+    s.set_log(opts.as_ref())
+        .map(|p| p.map(|p| p.display().to_string()))
+        .map_err(|e| CmdError::new("logFailed", e.to_string()))
 }
 
 #[tauri::command]

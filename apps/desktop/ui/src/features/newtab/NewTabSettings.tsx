@@ -29,7 +29,7 @@ export function NewTabSettings({ onClose }: { onClose: () => void }) {
                     <Icon size={15} className={on ? "text-brand-300" : "text-ink-400"} aria-hidden />
                     {t(`newtab.mode.${m}`)}
                   </span>
-                  {m === "form" && (
+                  {m === "local" && (
                     <span className="mt-1 inline-block rounded bg-brand-500/15 px-1.5 py-px text-[10px] font-semibold text-brand-300">{t("newtab.default")}</span>
                   )}
                   <span className="mt-1.5 block text-xs leading-relaxed text-ink-400">{t(`newtab.modeHint.${m}`)}</span>

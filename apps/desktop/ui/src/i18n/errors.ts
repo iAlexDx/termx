@@ -65,6 +65,11 @@ const KNOWN: Record<string, MessageKey> = {
   notAnExport: "errors.notAnExport",
   logBadRegex: "errors.logBadRegex",
   logEmptyName: "errors.logEmptyName",
+  logUnavailable: "errors.logUnavailable",
+  logFailed: "errors.logFailed",
+  localIo: "errors.localIo",
+  importRead: "errors.importRead",
+  importNoSheet: "errors.importNoSheet",
   limitProfiles: "errors.limitProfiles",
   limitSnippets: "errors.limitSnippets",
   limitTunnels: "errors.limitTunnels",
@@ -76,7 +81,7 @@ const WITH_DETAIL = new Set([
   "logBadRegex", "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
   "telnet", "serial", "jumpNotSsh", "jumpCycle", "patternInvalid", "aiBadUrl", "aiUnavailable", "aiBadResponse",
   "aiEngineFailed", "aiEngineTimeout", "aiDownloadNetwork", "aiDisk",
-  "updater",
+  "updater", "logFailed", "localIo", "importRead",
 ]);
 
 export function errorText(t: Translate, e: CmdError): string {

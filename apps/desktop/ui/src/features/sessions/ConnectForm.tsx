@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { RefreshCw, Settings2, Zap } from "lucide-react";
+import { FolderSync, RefreshCw, Settings2, SquareTerminal, Zap } from "lucide-react";
 import { btnPrimary, field, input } from "../../components/ui";
-import { DEFAULT_SERIAL, type ProfileNode, type Protocol, type SerialSettings } from "../../ipc/profiles";
+import { DEFAULT_SERIAL, profileAdd, type ProfileNode, type Protocol, type SerialSettings, type Settings } from "../../ipc/profiles";
+import { asCmdError } from "../../ipc/error";
+import { errorText } from "../../i18n/errors";
+import { ancestors } from "../profiles/tree";
 import type { Auth, Target } from "../../ipc/session";
 import { useT } from "../../i18n";
 import { shortcutHint } from "../../app/shortcuts";
@@ -17,9 +20,13 @@ interface Props {
   nodes: ProfileNode[];
   /** `keepOpen` (Ctrl+Enter): abrir la pestaña sin salir de esta página. */
   onConnect: (target: Target, title: string, keepOpen?: boolean) => void;
-  /** La línea de comando nombró una sesión guardada. */
-  onConnectProfile: (id: string, keepOpen?: boolean) => void;
+  /** La línea de comando nombró una sesión guardada (o se acaba de guardar en el árbol). */
+  onConnectProfile: (id: string, keepOpen?: boolean, password?: string) => void;
   onSettings: () => void;
+  /** Se guardó una sesión nueva en el árbol. */
+  onSaved?: () => void;
+  onOpenLocal?: () => void;
+  onTransfers?: () => void;
   /** Lo que ya se había escrito en la barra de comando, al pasar al formulario. */
   initialCommand?: string;
 }
@@ -28,7 +35,7 @@ const PROTOCOLS: Protocol[] = ["ssh", "telnet", "serial"];
 const DEFAULT_PORT: Record<Protocol, number> = { ssh: 22, telnet: 23, serial: 0 };
 
 /** Conexión rápida sin guardar perfil. Para lo habitual, mejor el árbol de sesiones. */
-export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, initialCommand }: Props) {
+export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, onSaved, onOpenLocal, onTransfers, initialCommand }: Props) {
   const t = useT();
   const [settings] = useNewTabSettings();
   const [cmd, setCmd] = useState("");
@@ -50,6 +57,14 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, in
   useEffect(() => { loggingGet().then((c) => { setLog(c.enabled); setGlobalLog(c.enabled); }).catch(() => {}); }, []);
   const [jumpId, setJumpId] = useState("");
   const [serial, setSerial] = useState<SerialSettings>(DEFAULT_SERIAL);
+  /** Guardar en el árbol de sesiones al conectar. Sin nombre: se usa la dirección (y luego el hostname). */
+  const [save, setSave] = useState(false);
+  const [saveName, setSaveName] = useState("");
+  const [saveFolder, setSaveFolder] = useState("");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const folders = nodes.filter((n) => n.kind === "folder")
+    .map((f) => ({ id: f.id, label: [...ancestors(nodes, f.parent).reverse().map((a) => a.name), f.name].join(" / ") }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 
   // Solo sesiones SSH pueden hacer de bastión (el backend lo vuelve a comprobar).
   const bastions = nodes.filter((n) => n.kind === "session" && (n.settings.protocol ?? "ssh") === "ssh");
@@ -115,8 +130,31 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, in
     if (port === DEFAULT_PORT[protocol]) setPort(DEFAULT_PORT[p]);
   };
 
+  /** "Guardar en el árbol": se crea la sesión y se conecta desde ella. */
+  const saveAndConnect = async () => {
+    const h = host.trim();
+    const settings: Settings = protocol === "serial"
+      ? { protocol, serial, logging: log ? true : undefined }
+      : {
+        protocol, host: h, port, username: user.trim() || undefined,
+        auth: protocol === "ssh" && useKey ? { kind: "keyFile", path: keyPath, passphraseCredentialId: null } : undefined,
+        legacyAlgorithms: protocol === "ssh" && legacy ? true : undefined,
+        jump: jumpId || undefined, logging: log && !globalLog ? true : undefined,
+      };
+    const name = saveName.trim() || (protocol === "serial" ? serial.port : h);
+    try {
+      const id = await profileAdd(saveFolder || null, "session", name, settings);
+      onSaved?.();
+      if (formCommand) rememberCommand(formCommand);
+      onConnectProfile(id, false, password || undefined);
+    } catch (err) {
+      setSaveError(errorText(t, asCmdError(err)));
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (save) { void saveAndConnect(); return; }
     const h = host.trim();
     const u = user.trim();
     if (protocol === "serial") {
@@ -152,7 +190,7 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, in
         <div className="min-w-0 flex-1 space-y-1">
           <h1 className="text-lg font-semibold tracking-tight text-ink-50">{t("quick.title")}</h1>
           <p className="text-xs leading-relaxed text-ink-400">
-            {t("cmdline.hintForm")} {t("quick.hint", { key: shortcutHint("palette") })}
+            {t("cmdline.hintForm")} {t("quick.hint", { key: shortcutHint("finder") })}
           </p>
         </div>
         <button type="button" onClick={onSettings} title={t("newtab.settingsTitle")} aria-label={t("newtab.settingsTitle")}
@@ -233,9 +271,46 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, in
         <input type="checkbox" checked={log} onChange={(e) => setLog(e.target.checked)} />
         {t("quick.log")}
       </label>
+      <label className="flex items-center gap-2 text-sm text-ink-300">
+        <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} data-testid="quick-save" />
+        {t("quick.saveToTree")}
+      </label>
+      {save && (
+        <div className="grid grid-cols-2 gap-2 rounded-lg bg-ink-950/50 p-2.5 ring-1 ring-inset ring-ink-800">
+          <label className="space-y-1 text-xs text-ink-400">
+            <span>{t("quick.saveName")}</span>
+            <input className={input} value={saveName} onChange={(e) => setSaveName(e.target.value)} data-testid="quick-save-name"
+              placeholder={protocol === "serial" ? serial.port || "COM1" : host.trim() || t("quick.saveNamePh")} />
+          </label>
+          <label className="space-y-1 text-xs text-ink-400">
+            <span>{t("quick.saveFolder")}</span>
+            <select className={`${field} w-full`} value={saveFolder} onChange={(e) => setSaveFolder(e.target.value)}>
+              <option value="">{t("quick.saveRoot")}</option>
+              {folders.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+          </label>
+          <p className="col-span-2 text-[11px] leading-relaxed text-ink-500">{t("quick.saveHint")}</p>
+          {saveError && <p className="col-span-2 text-xs text-red-400">{saveError}</p>}
+        </div>
+      )}
       <button type="submit" className={`${btnPrimary} w-full py-2`}>
-        {t("quick.connect")}
+        {save ? t("quick.saveConnect") : t("quick.connect")}
       </button>
+      {(onOpenLocal || onTransfers) && (
+        <div className="flex items-center justify-center gap-2 pt-1 text-xs text-ink-500">
+          <span>{t("quick.or")}</span>
+          {onOpenLocal && (
+            <button type="button" onClick={onOpenLocal} data-testid="form-open-local"
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-ink-300 transition-colors hover:bg-ink-800 hover:text-ink-100">
+              <SquareTerminal size={13} aria-hidden />{t("actions.openLocal")}</button>
+          )}
+          {onTransfers && hasCap("sftp") && (
+            <button type="button" onClick={onTransfers}
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-ink-300 transition-colors hover:bg-ink-800 hover:text-ink-100">
+              <FolderSync size={13} aria-hidden />{t("ui.transfers")}</button>
+          )}
+        </div>
+      )}
       {formCommand && (
         <p className="flex items-start gap-1.5 text-xs text-ink-500" data-testid="cmd-equivalent">
           <RefreshCw size={12} className="mt-0.5 shrink-0" aria-hidden />

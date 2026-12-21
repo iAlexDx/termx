@@ -88,6 +88,8 @@ pub struct LiveSession {
     pub sftp: tokio::sync::Mutex<Option<Arc<SftpClient>>>,
     /// Fabricante del perfil (capa 4), para volver a él al quitar el fabricante forzado.
     pub profile_hint: Option<ManualHint>,
+    /// Para encender el log con la sesión abierta (`None` en la terminal local).
+    pub log_recipe: Option<crate::commands::session::LogRecipe>,
 }
 
 impl LiveSession {
@@ -98,6 +100,7 @@ impl LiveSession {
             tunnels: Mutex::default(),
             next_tunnel: AtomicU32::new(0),
             sftp: tokio::sync::Mutex::new(None),
+            log_recipe: None,
         }
     }
 

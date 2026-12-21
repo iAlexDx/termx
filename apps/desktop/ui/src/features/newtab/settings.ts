@@ -17,7 +17,9 @@ export interface NewTabSettings {
 const KEY = "termx.newTab";
 const RECENT_KEY = "termx.recentCommands";
 const MAX_RECENT = 10;
-const DEFAULTS: NewTabSettings = { mode: "form", localShell: "", intercept: true, preview: true };
+// Decisión de producto: el + abre la terminal local (PowerShell en Windows); "Conectar" abre
+// el formulario "Nueva conexión".
+const DEFAULTS: NewTabSettings = { mode: "local", localShell: "", intercept: true, preview: true };
 
 function load(): NewTabSettings {
   try {

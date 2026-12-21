@@ -112,3 +112,6 @@ export function orderedWriter(send: (data: string) => Promise<unknown>): (data: 
   };
   return (data) => { pending += data; flush(); };
 }
+
+/** Botón Log: empieza (`on`) o para de grabar. Devuelve la ruta del log activo o `null`. */
+export const sessionLog = (id: SessionId, on: boolean) => invoke<string | null>("session_log", { id, on });
