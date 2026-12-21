@@ -289,6 +289,7 @@ impl AppState {
     }
 
     /// Error `aiNotInPlan` si la IA no está en este plan (Lite portable sin licencia).
+    #[cfg(feature = "ai")]
     pub fn require_ai(&self, feature: Feature) -> Result<(), CmdError> {
         if !self.limits().ai {
             return Err(CmdError::new(
