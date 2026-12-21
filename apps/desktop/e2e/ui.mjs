@@ -288,6 +288,54 @@ try {
   await click(await css('[data-testid="dock-close"]'));
   await waitTrue(async () => !(await exists('[data-testid="dock"]')), "el panel no se cerró");
 
+  // 4g) Importar sesiones en lote desde un CSV: vista previa con estados, carpetas nuevas.
+  writeFileSync("/tmp/termx-e2e-import.csv", "Nombre;Host o IP;Protocolo;Puerto;Usuario;Autenticación;Credencial de la bóveda;Fabricante;Carpeta;Etiquetas;Notas\n"
+    + "edge-01;10.99.0.1;SSH;22;admin;Contraseña;;Cisco IOS;Cliente E2E / Sitio A;core;\n"
+    + ";10.99.0.2;Telnet;23;;;;MikroTik RouterOS;;;\n"
+    + "repetida;127.0.0.1;SSH;2260;;;;;;;\n"
+    + "mala;;SSH;;;;;;;;\n");
+  await click(await css('[data-testid="tree-import"]'));
+  await waitFind(() => css('[data-testid="import-dialog"]'));
+  await exec(`return window.__termxImportFile("/tmp/termx-e2e-import.csv")`);
+  await waitFind(() => css('[data-testid="import-preview"] tr[data-status="exists"]'));
+  expect((await exec(`return document.querySelectorAll('[data-testid="import-preview"] tr[data-status="ready"]').length`)) === 2, "deben quedar 2 filas listas");
+  expect(await exists('[data-testid="import-preview"] tr[data-status="error"]'), "falta la fila con error");
+  await sleep(200);
+  await shot("ui-03h-importar");
+  await click(await css('[data-testid="import-run"]'));
+  await waitTrue(async () => !(await exists('[data-testid="import-dialog"]')), "el diálogo de importar no se cerró");
+  await waitFind(() => xp(`//*[@role="treeitem"][contains(., "Cliente E2E")]`));
+  await waitFind(() => xp(`//*[@role="treeitem"][contains(., "10.99.0.2")]`));
+  // Renombrar en la misma fila: F2, escribir, Enter.
+  const edge = await waitFind(() => xp(`//*[@role="treeitem"][contains(., "edge-01")]`));
+  await click(edge);
+  await exec(`arguments[0].dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }))`, [{ [EL]: edge }]);
+  const ren = await waitFind(() => css('[data-testid="tree-rename"]'));
+  await setInput(ren, "edge-01-renombrado");
+  await type(ren, ENTER);
+  await waitFind(() => xp(`//*[@role="treeitem"][contains(., "edge-01-renombrado")]`));
+  // Eliminar una carpeta con sesiones pide marcar la casilla.
+  const folder = await waitFind(() => xp(`//*[@role="treeitem"][@data-kind="folder"][contains(., "Cliente E2E")]`));
+  await exec(`arguments[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }))`, [{ [EL]: folder }]);
+  await waitFind(() => css('[data-testid="delete-dialog"]'));
+  expect(await exec(`return document.querySelector('[data-testid="delete-ok"]').disabled`), "Eliminar debe esperar la casilla");
+  await shot("ui-03i-eliminar");
+  await click(await css('[data-testid="delete-ack"]'));
+  await click(await css('[data-testid="delete-ok"]'));
+  await waitTrue(async () => !(await exec(`return [...document.querySelectorAll('[role=treeitem]')].some((x) => x.textContent.includes("Cliente E2E"))`)), "la carpeta no se borró");
+
+  // 4h) Scripts: importar .lua (el nombre repetido se renombra) y exportar.
+  execSync("mkdir -p /tmp/termx-e2e-scripts && printf -- '-- Script importado en la E2E\\ntermx.log(\"hola\")\\n' > /tmp/termx-e2e-scripts/hola.lua");
+  await click(await css('[data-testid="session-tools"] [data-dock="scripts"]'));
+  await waitFind(() => css('[data-testid="script-import"]'));
+  await exec(`return window.__termxScriptsImport(["/tmp/termx-e2e-scripts/hola.lua"])`);
+  await exec(`return window.__termxScriptsImport(["/tmp/termx-e2e-scripts/hola.lua"])`);
+  await waitFind(() => css('[data-script="hola-2.lua"]'));
+  await waitFind(() => xp(`//*[@data-script="hola.lua"]//*[contains(., "Script importado en la E2E")]`));
+  await exec(`return window.__TAURI_INTERNALS__.invoke("script_export", { name: "hola.lua", dest: "/tmp/termx-e2e-scripts/exportado.lua" })`);
+  await waitTrue(() => existsSync("/tmp/termx-e2e-scripts/exportado.lua"), "no se exportó el script");
+  await click(await css('[data-testid="dock-close"]'));
+
   // 5) Ajustes: idioma (solo aquí), apariencia y terminal.
   await click(await css('[data-testid="settings-open"]'));
   await click(await waitFind(() => css('[data-section="appearance"]')));

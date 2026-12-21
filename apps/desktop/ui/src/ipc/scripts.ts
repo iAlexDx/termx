@@ -32,3 +32,7 @@ export function scriptRun(id: SessionId, name: string, language: ScriptLanguage,
 
 export const languageOf = (name: string): ScriptLanguage | null =>
   name.toLowerCase().endsWith(".lua") ? "lua" : name.toLowerCase().endsWith(".py") ? "python" : null;
+
+/** Importa archivos .lua/.py; devuelve los nombres con que quedaron (renombrados si ya existían). */
+export const scriptsImport = (paths: string[]) => invoke<string[]>("scripts_import", { paths });
+export const scriptExport = (name: string, dest: string) => invoke<void>("script_export", { name, dest });

@@ -37,6 +37,8 @@ interface Props {
   initial?: SectionId;
   onClose: () => void;
   onVaultChanged: () => void;
+  /** Ajustes › Bóveda: abrir "Importar sesiones" (Excel/CSV). */
+  onImportSessions?: () => void;
   ai: AiStatus | null;
   onAiStatus: (s: AiStatus) => void;
   license: LicenseStatus | null;
@@ -45,7 +47,7 @@ interface Props {
   onUpdate: (u: UpdateInfo | null) => void;
 }
 
-export function SettingsDialog({ initial = "general", onClose, onVaultChanged, ai, onAiStatus, license, onLicense, update, onUpdate }: Props) {
+export function SettingsDialog({ initial = "general", onClose, onVaultChanged, onImportSessions, ai, onAiStatus, license, onLicense, update, onUpdate }: Props) {
   const { t, lang, setLang } = useI18n();
   const [section, setSection] = useState<SectionId>(initial);
   const [query, setQuery] = useState("");
@@ -114,7 +116,16 @@ export function SettingsDialog({ initial = "general", onClose, onVaultChanged, a
               {current === "newtab" && <NewTabSettings onClose={onClose} />}
               {current === "keyboard" && <KeyboardSection />}
               {current === "highlight" && <HighlightPanel onClose={onClose} />}
-              {current === "vault" && <VaultPanel onClose={onClose} onChanged={onVaultChanged} />}
+              {current === "vault" && (
+                <>
+                  {onImportSessions && (
+                    <Row label={t("import.button")} hint={t("import.settingsHint")}>
+                      <button className={btn} onClick={onImportSessions} data-testid="settings-import">{t("import.pick")}</button>
+                    </Row>
+                  )}
+                  <VaultPanel onClose={onClose} onChanged={onVaultChanged} />
+                </>
+              )}
               {current === "ai" && ai && (
                 <Suspense fallback={null}><AiSettingsPanel status={ai} onStatus={onAiStatus} onClose={onClose} /></Suspense>
               )}

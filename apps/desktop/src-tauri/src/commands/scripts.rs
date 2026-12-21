@@ -141,6 +141,58 @@ pub fn script_delete(
     scripts_list(state)
 }
 
+/// Nombre libre en la carpeta de scripts: `x.lua`, `x-2.lua`, `x-3.lua`…
+fn free_name(dir: &std::path::Path, name: &str) -> String {
+    if !dir.join(name).exists() {
+        return name.to_string();
+    }
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    (2..)
+        .map(|n| format!("{stem}-{n}.{ext}"))
+        .find(|c| !dir.join(c).exists())
+        .expect("rango infinito")
+}
+
+/// Importa archivos .lua / .py del equipo. El lenguaje sale de la extensión; si el nombre ya
+/// existe se guarda con otro (`-2`, `-3`…). Devuelve los nombres con que quedaron.
+#[tauri::command]
+pub fn scripts_import(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<Vec<String>, CmdError> {
+    crate::edition::require(crate::edition::Capability::Scripting)?;
+    let dir = ensure_dir(&state)?;
+    let mut out = Vec::new();
+    for p in paths {
+        let path = std::path::Path::new(&p);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        check_name(&name)?;
+        if std::fs::metadata(path)?.len() > MAX_SCRIPT {
+            return Err(CmdError::new("scriptTooBig", "script demasiado grande"));
+        }
+        let text = std::fs::read_to_string(path)?;
+        let dest = free_name(&dir, &name);
+        std::fs::write(dir.join(&dest), text)?;
+        out.push(dest);
+    }
+    Ok(out)
+}
+
+/// Exporta un script a la ruta que eligió el usuario.
+#[tauri::command]
+pub fn script_export(
+    state: State<'_, AppState>,
+    name: String,
+    dest: String,
+) -> Result<(), CmdError> {
+    check_name(&name)?;
+    std::fs::copy(ensure_dir(&state)?.join(&name), dest)?;
+    Ok(())
+}
+
 /// Versión del Python que se usaría (`None` = no hay).
 #[tauri::command]
 pub async fn scripts_python() -> Option<String> {
@@ -186,4 +238,21 @@ pub async fn script_run(
 #[tauri::command]
 pub fn script_cancel(state: State<'_, AppState>, run: u32) {
     state.cancel_script_run(run);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::free_name;
+
+    #[test]
+    fn free_name_adds_a_suffix_when_taken() {
+        let dir = std::env::temp_dir().join(format!("termx-free-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(free_name(&dir, "a.lua"), "a.lua");
+        std::fs::write(dir.join("a.lua"), "").unwrap();
+        assert_eq!(free_name(&dir, "a.lua"), "a-2.lua");
+        std::fs::write(dir.join("a-2.lua"), "").unwrap();
+        assert_eq!(free_name(&dir, "a.lua"), "a-3.lua");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

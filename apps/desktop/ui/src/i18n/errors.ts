@@ -68,6 +68,8 @@ const KNOWN: Record<string, MessageKey> = {
   logUnavailable: "errors.logUnavailable",
   logFailed: "errors.logFailed",
   localIo: "errors.localIo",
+  importRead: "errors.importRead",
+  importNoSheet: "errors.importNoSheet",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */
@@ -75,7 +77,7 @@ const WITH_DETAIL = new Set([
   "logBadRegex", "hostKeyRejected", "badKey", "invalidTunnel", "tunnel", "exists", "sftpNotFound", "permissionDenied",
   "telnet", "serial", "jumpNotSsh", "jumpCycle", "patternInvalid", "aiBadUrl", "aiUnavailable", "aiBadResponse",
   "aiEngineFailed", "aiEngineTimeout", "aiDownloadNetwork", "aiDisk",
-  "updater", "logFailed", "localIo",
+  "updater", "logFailed", "localIo", "importRead",
 ]);
 
 export function errorText(t: Translate, e: CmdError): string {
