@@ -198,15 +198,47 @@ try {
   await shot("ui-03c-menu");
   await exec(`document.querySelector('[role=menu]').parentElement.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
 
+  // 4d) Editor de scripts: nuevo script, Lua → Python cambia extensión y plantilla.
+  await click(await css('[data-testid="session-tools"] [data-dock="scripts"]'));
+  await click(await waitFind(() => css('[data-testid="script-new"]')));
+  await waitFind(() => css('[data-testid="script-editor"]'));
+  await setInput(await css('[data-testid="script-lang"]'), "python");
+  await waitTrue(async () => (await value(await css('[data-testid="script-name"]'))) === "nuevo.py", "no cambió la extensión");
+  expect((await value(await css('[data-testid="script-editor"]'))).includes("import termx"), "no cambió la plantilla");
+  await sleep(200);
+  await shot("ui-03e-editor-script");
+  await click(await button("Cancelar"));
+  await click(await css('[data-testid="dock-close"]'));
+
+  // 4e) Vista dividida dentro de UNA pestaña: panel vacío → terminal local → a su propia pestaña.
+  const tabsBefore = await tabs();
+  await click(await css('[data-tool="split"]'));
+  await click(await waitFind(() => css('[data-split="right"]')));
+  await waitFind(() => css('[data-testid="pane-picker"]'));
+  expect((await tabs()) === tabsBefore, "dividir no debe abrir otra pestaña");
+  await waitFind(() => xp(`//nav//*[@data-testid="tab"][contains(., "+1 · dividida")]`));
+  await click(await css('[data-testid="pick-local"]'));
+  await waitTrue(async () => !(await exists('[data-testid="pane-picker"]')), "el panel vacío no se llenó");
+  await sleep(1500);
+  await shot("ui-03d-dividida");
+  const sessionBefore = await exec(`return document.querySelectorAll('[data-testid="pane"]').length`);
+  await exec(`document.querySelectorAll('[data-testid="pane-detach"]')[1].click()`);
+  await waitTrue(async () => (await tabs()) === tabsBefore + 1, "el panel no pasó a su propia pestaña");
+  expect((await exec(`return document.querySelectorAll('[data-testid="pane"]').length`)) === sessionBefore, "sacar el panel lo volvió a montar o lo cerró");
+  await exec(`document.querySelector('nav [data-testid="tab"][aria-selected="true"] > button:last-child').click()`);
+  await waitTrue(async () => (await tabs()) === tabsBefore, "no se cerró la pestaña de la terminal local");
+  await waitFind(() => xp(`//nav//*[@data-testid="tab"][@aria-selected="true"]//*[@data-dot="up"]`));
+
   // 4b) Scripts en la misma franja: tarjetas con descripción, "Ejecutar en <sesión>" y registro a la derecha.
   await click(await css('[data-testid="session-tools"] [data-dock="scripts"]'));
   await waitFind(() => xp(`//*[@data-script="interfaces-caidas.lua"]//*[contains(., "interfaces caídas")]`), 10000);
   await waitFind(() => xp(`//*[@data-script="version.py"]//*[@data-testid="script-run"][contains(., "Ejecutar en")]`));
-  await click(await css('[data-script="interfaces-caidas.lua"] [data-testid="script-code"]'));
-  await waitFind(() => css('[data-testid="script-editor"]'));
   expect(await exists('[data-testid="script-log"]'), "falta el registro de scripts");
   await sleep(300);
   await shot("ui-03b-scripts");
+  await click(await css('[data-script="interfaces-caidas.lua"] [data-testid="script-edit"]'));
+  await waitTrue(async () => (await value(await waitFind(() => css('[data-testid="script-editor"]')))).includes("termx.session()"), "el editor no cargó el script");
+  await click(await button("Cancelar"));
   await click(await css('[data-testid="dock-close"]'));
   await waitTrue(async () => !(await exists('[data-testid="dock"]')), "el panel no se cerró");
 
@@ -257,7 +289,7 @@ try {
   await shot("ui-08-caida");
   console.log("OK");
 } catch (e) {
-  console.error("FALLO:", e.message);
+  console.error("FALLO:", e.message, e.stack);
   await shot("zz-fallo").catch(() => {});
   process.exitCode = 1;
 } finally {

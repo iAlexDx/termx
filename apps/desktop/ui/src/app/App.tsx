@@ -37,7 +37,7 @@ import { loggingGet } from "../ipc/logging";
 import {
   ArrowLeftRight, Columns2, Copy, FolderLock, FolderSync, Layers, ListTree, Lock, LockOpen, Plug, Plus, Search, Settings,
   Sparkles, SquareCode, SquareTerminal, X,
-  ChevronDown, FileCode2,
+  ChevronDown, FileCode2, SquareArrowOutUpRight,
 } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { useTheme } from "../features/theme/ThemeProvider";
@@ -45,6 +45,7 @@ import { THEME_IDS } from "../features/theme/themes";
 import { SettingsDialog, type SectionId } from "../features/settings/SettingsDialog";
 import { DOCK, SIDEBAR, UI_DEFAULTS, dockMax, useUiSettings } from "../features/settings/uiSettings";
 import { TransferTab, type TransferInit } from "../features/transfers/TransferTab";
+import { PanePicker } from "../features/split/PanePicker";
 import { SessionFinder } from "../features/finder/SessionFinder";
 
 // IA local opcional: chunk diferido. Con la IA apagada no se descarga ni se ejecuta.
@@ -75,10 +76,26 @@ interface Pane extends PaneState {
    * dirección): con "Tomar el nombre del equipo" se cambia por el hostname del prompt.
    */
   autoName?: boolean;
+  /** Panel vacío de la vista dividida, esperando "¿Qué sesión va en este panel?". */
+  empty?: boolean;
+}
+
+/** Disposición de una pestaña dividida (hasta 4 paneles del mismo tamaño). */
+type Layout = "row" | "col" | "grid";
+/** Rectángulo (en %) de cada panel según su número y la disposición. */
+function paneRects(n: number, dir: Layout): { l: number; t: number; w: number; h: number }[] {
+  if (n <= 1) return [{ l: 0, t: 0, w: 100, h: 100 }];
+  if (dir === "grid" || n === 4) {
+    const q = [{ l: 0, t: 0, w: 50, h: 50 }, { l: 50, t: 0, w: 50, h: 50 }, { l: 0, t: 50, w: 50, h: 50 }, { l: 50, t: 50, w: 50, h: 50 }];
+    return n === 3 ? [q[0], q[1], { l: 0, t: 50, w: 100, h: 50 }] : n === 2 ? [{ l: 0, t: 0, w: 50, h: 100 }, { l: 50, t: 0, w: 50, h: 100 }] : q;
+  }
+  return Array.from({ length: n }, (_, i) => (dir === "row"
+    ? { l: (100 / n) * i, t: 0, w: 100 / n, h: 100 }
+    : { l: 0, t: (100 / n) * i, w: 100, h: 100 / n }));
 }
 
 type Tab =
-  | { key: number; kind: "term"; panes: Pane[]; dir: "row" | "col"; focus: number }
+  | { key: number; kind: "term"; panes: Pane[]; dir: Layout; focus: number }
   /** Formulario "Nueva conexión" (o la línea de comando, según Ajustes › Pestaña nueva). */
   | { key: number; kind: "connect"; command?: string; asForm?: boolean }
   /** Transferencias sin terminal (SFTP), al estilo FileZilla. */
@@ -106,6 +123,7 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [view, setView] = useState<View>("sessions");
   const [dock, setDock] = useState<Dock | null>(null);
+  const [splitMenu, setSplitMenu] = useState<{ x: number; y: number } | null>(null);
   // Alto de la ventana: limita el panel inferior (alto - 260 px) al encoger la ventana.
   const [winH, setWinH] = useState(() => window.innerHeight);
   useEffect(() => {
@@ -404,20 +422,102 @@ export function App() {
     });
   };
 
+  /** Divide la pestaña activa: añade un panel vacío (con 4 paneles, cuadrícula 2×2). */
   const split = (dir: "row" | "col") => {
-    if (!activeTerm || !focusedPane || activeTerm.panes.length >= MAX_PANES) return;
-    const pane = newPane(focusedPane.target, focusedPane.name, { autoReconnect: focusedPane.autoReconnect, color: focusedPane.color });
-    setTabs((ts) => ts.map((t) => t.key !== activeTerm.key || t.kind !== "term" ? t
-      : { ...t, dir: t.panes.length === 1 ? dir : t.dir, panes: [...t.panes, pane], focus: pane.key }));
+    if (!activeTerm || activeTerm.panes.length >= MAX_PANES) return;
+    const pane = newPane({ kind: "local" }, "", { empty: true, connecting: false });
+    setTabs((ts) => ts.map((t) => {
+      if (t.key !== activeTerm.key || t.kind !== "term") return t;
+      const n = t.panes.length + 1;
+      const d: Layout = n === 4 ? "grid" : t.panes.length === 1 ? dir : t.dir === dir ? dir : "grid";
+      return { ...t, dir: d, panes: [...t.panes, pane], focus: pane.key };
+    }));
   };
-  /** Botón Dividir: parte la vista en dos o, si ya está partida, cierra el panel enfocado. */
-  const toggleSplit = () => {
-    if (!activeTerm || !focusedPane) return;
-    if (activeTerm.panes.length > 1) closePane(activeTerm.key, focusedPane.key);
-    else split("row");
+  const grid2x2 = () => {
+    if (!activeTerm) return;
+    const add = Array.from({ length: MAX_PANES - activeTerm.panes.length }, () => newPane({ kind: "local" }, "", { empty: true, connecting: false }));
+    setTabs((ts) => ts.map((t) => (t.key !== activeTerm.key || t.kind !== "term" ? t
+      : { ...t, dir: "grid", panes: [...t.panes, ...add], focus: add[0]?.key ?? t.focus })));
+  };
+  /** Quitar división: el panel con el foco se queda; los demás pasan a sus propias pestañas. */
+  const unsplit = () => {
+    if (!activeTerm || activeTerm.panes.length < 2) return;
+    const keep = activeTerm.panes.find((p) => p.key === activeTerm.focus) ?? activeTerm.panes[0];
+    const rest = activeTerm.panes.filter((p) => p.key !== keep.key && !p.empty);
+    setTabs((ts) => ts.flatMap((t) => (t.key !== activeTerm.key || t.kind !== "term" ? [t] : [
+      { ...t, dir: "row" as Layout, panes: [keep], focus: keep.key },
+      ...rest.map((p): Tab => ({ key: nextKey++, kind: "term", panes: [p], dir: "row", focus: p.key })),
+    ])));
+  };
+  /** "Llevar a su propia pestaña": el panel sale de la vista dividida sin reconectar. */
+  const detachPane = (tabKey: number, paneKey: number) => {
+    const key = nextKey++;
+    setTabs((ts) => {
+      const src = ts.find((t) => t.key === tabKey);
+      const pane = src?.kind === "term" ? src.panes.find((p) => p.key === paneKey) : undefined;
+      if (!pane || src?.kind !== "term" || src.panes.length < 2) return ts;
+      const out = ts.flatMap((t): Tab[] => {
+        if (t.key !== tabKey || t.kind !== "term") return [t];
+        const panes = t.panes.filter((p) => p.key !== paneKey);
+        return [{ ...t, panes, focus: panes.some((p) => p.key === t.focus) ? t.focus : panes[0].key },
+          { key, kind: "term", panes: [pane], dir: "row", focus: pane.key }];
+      });
+      return out;
+    });
+    setActive(key);
+  };
+  /** Llena un panel vacío: con un panel abierto en otra pestaña (se mueve) o con uno nuevo. */
+  const fillPane = (tabKey: number, slotKey: number, with_: Pane | number) => {
+    setTabs((ts) => {
+      let moved: Pane | undefined;
+      let out = ts;
+      if (typeof with_ === "number") {
+        out = ts.flatMap((t): Tab[] => {
+          if (t.kind !== "term" || t.key === tabKey) return [t];
+          const p = t.panes.find((x) => x.key === with_);
+          if (!p) return [t];
+          moved = p;
+          const panes = t.panes.filter((x) => x.key !== with_);
+          return panes.length ? [{ ...t, panes, focus: panes.some((x) => x.key === t.focus) ? t.focus : panes[0].key }] : [];
+        });
+        if (!moved) return ts;
+      }
+      const pane = typeof with_ === "number" ? moved! : with_;
+      return out.map((t) => (t.key !== tabKey || t.kind !== "term" ? t
+        : { ...t, panes: t.panes.map((p) => (p.key === slotKey ? pane : p)), focus: pane.key }));
+    });
+  };
+  const profilePane = async (id: string): Promise<Pane | null> => {
+    try {
+      const r = await profileResolve(id);
+      return newPane({ kind: "profile", id }, r.name, { autoReconnect: r.autoReconnect, color: r.color, autoName: r.name === r.host });
+    } catch (e) {
+      setNotice(errorText(tr, asCmdError(e)));
+      return null;
+    }
+  };
+  const localPane = async () => {
+    const shells = await localShells();
+    const shell = newTab.localShell || undefined;
+    return newPane({ kind: "local", shell }, shells.find((x) => x.id === shell)?.name ?? shells[0]?.name ?? tr("newtab.mode.local"));
+  };
+  /** "Abrir en vista dividida" (menú del árbol): la sesión entra como panel de la pestaña activa. */
+  const openInSplit = async (id: string) => {
+    if (!activeTerm || activeTerm.panes.length >= MAX_PANES) { void connectProfile(id); return; }
+    const pane = await profilePane(id);
+    if (!pane) return;
+    const tabKey = activeTerm.key;
+    setTabs((ts) => ts.map((t) => {
+      if (t.key !== tabKey || t.kind !== "term") return t;
+      const slot = t.panes.find((p) => p.empty);
+      if (slot) return { ...t, panes: t.panes.map((p) => (p === slot ? pane : p)), focus: pane.key };
+      const n = t.panes.length + 1;
+      return { ...t, dir: n === 4 ? "grid" : t.panes.length === 1 ? "row" : t.dir, panes: [...t.panes, pane], focus: pane.key };
+    }));
+    refreshVault();
   };
   const duplicate = () => {
-    if (!focusedPane) return;
+    if (!focusedPane || focusedPane.empty) return;
     openTab(newPane(focusedPane.target, focusedPane.name, { autoReconnect: focusedPane.autoReconnect, color: focusedPane.color }));
   };
   /** Botón Log (REC): graba o deja de grabar la sesión del panel enfocado. */
@@ -539,7 +639,8 @@ export function App() {
     if (t.kind === "connect") return t.asForm || newTab.mode !== "command" ? tr("ui.newConnection") : tr("newtab.mode.command");
     if (t.kind === "xfer") return t.connectedTo ?? tr("ui.transfers");
     const p = t.panes.find((x) => x.key === t.focus) ?? t.panes[0];
-    return `${paneTitle(p)}${t.panes.length > 1 ? ` (${t.panes.length})` : ""}`;
+    const first = t.panes.find((x) => !x.empty) ?? p;
+    return t.panes.length > 1 ? tr("split.tabTitle", { name: paneTitle(first) || tr("split.empty"), n: t.panes.length - 1 }) : paneTitle(p);
   };
   // Acento de la pestaña: el modo más delicado de sus paneles (config > privilegiado).
   const tabAccent = (t: TermTab) => {
@@ -587,8 +688,10 @@ export function App() {
       run: () => setMultiOpen((o) => !o), pressed: multiOpen, sep: true, hidden: !hasCap("multiExec") },
     { id: "log", label: tr("ui.log"), tip: `${recording ? tr("ui.logStop") : tr("ui.logStart")} (${shortcutHint("log")})`, icon: CircleRec,
       run: () => void toggleLog(), pressed: recording, disabled: !canLog },
-    { id: "split", label: tr("ui.split"), tip: `${tr("ui.splitTip")} (${shortcutHint("splitRight")})`, icon: Columns2, run: toggleSplit,
-      pressed: (activeTerm?.panes.length ?? 0) > 1, disabled: !focusedPane },
+    { id: "split", label: tr("ui.split"), tip: tr("ui.splitTip"), icon: Columns2, run: () => {
+        const r = document.querySelector('[data-tool="split"]')?.getBoundingClientRect();
+        setSplitMenu(r ? { x: r.left, y: r.bottom + 4 } : { x: 200, y: 100 });
+      }, pressed: (activeTerm?.panes.length ?? 0) > 1, disabled: !activeTerm },
   ];
 
   const statusLeft = (() => {
@@ -695,6 +798,7 @@ export function App() {
               {shownView === "sessions" && (
                 <SessionTree nodes={nodes} status={status} vendors={vendors} onConnect={(id) => void connectProfile(id)}
                   onConnectAll={(ids, multi) => void connectAll(ids, multi)}
+                  onOpenSplit={(id) => void openInSplit(id)}
                   onOpenSftp={hasCap("sftp") ? (id) => { void connectProfile(id); setDock("sftp"); } : undefined} onEdit={setEditing} onChanged={refreshNodes} onNotice={setNotice} />
               )}
               {shownView === "snippets" && (
@@ -823,20 +927,56 @@ export function App() {
                       </div>
                     );
                   }
+                  return null;
+                })}
+                {/* Paneles de terminal en una sola capa con clave estable: moverlos entre pestañas
+                    o sacarlos de la vista dividida no los vuelve a montar (no reconecta). */}
+                {tabs.flatMap((t) => (t.kind !== "term" ? [] : t.panes.map((p, i) => {
+                  const on = active === t.key;
+                  const r = paneRects(t.panes.length, t.dir)[i];
+                  const split_ = t.panes.length > 1;
+                  const focused = t.focus === p.key;
+                  const focus = () => setTabs((ts) => ts.map((x) => (x.key === t.key && x.kind === "term" ? { ...x, focus: p.key } : x)));
+                  const vendorName = p.fingerprint && p.fingerprint.vendor !== "unknown" ? VENDOR_NAMES[p.fingerprint.vendor] : "";
                   return (
-                    <div key={t.key} className={`h-full w-full gap-px bg-ink-800/80 ${on ? "flex" : "hidden"} ${t.dir === "row" ? "flex-row" : "flex-col"}`}>
-                      {t.panes.map((p) => (
-                        <TerminalPane key={`${p.key}:${p.epoch}`} target={p.target} autoReconnect={p.autoReconnect}
-                          active={on} focused={t.focus === p.key}
-                          onFocus={() => setTabs((ts) => ts.map((x) => (x.key === t.key && x.kind === "term" ? { ...x, focus: p.key } : x)))}
-                          onState={(patch) => onPaneState(t.key, p, patch)}
-                          onShortcut={(e) => matchShortcut(e, true) !== null}
-                          mirror={mirrorIds.length > 0 && multiTargets.includes(p.key) ? mirrorWrite : undefined}
-                          intercept={p.target.kind === "local" && newTab.intercept ? localIntercept : undefined} />
-                      ))}
+                    <div key={p.key} data-testid="pane" data-empty={p.empty ? "1" : undefined}
+                      className={`absolute flex-col ${on ? "flex" : "hidden"} ${r.l > 0 ? "border-l border-ink-800" : ""} ${r.t > 0 ? "border-t border-ink-800" : ""}`}
+                      style={{ left: `${r.l}%`, top: `${r.t}%`, width: `${r.w}%`, height: `${r.h}%` }}>
+                      {split_ && (
+                        <div onMouseDown={focus} data-testid="pane-header"
+                          className={`flex h-[26px] shrink-0 items-center gap-2 border-b border-ink-800 bg-ink-900 pl-2.5 pr-1 text-xs ${focused ? "text-ink-100 shadow-[inset_0_2px_0_var(--color-brand-500)]" : "text-ink-400"}`}>
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${p.empty ? "border border-ink-500" : p.connecting ? "animate-pulse bg-brand-400" : p.closed ? "bg-red-500" : "bg-emerald-400"}`} />
+                          <span className="min-w-0 truncate font-medium">{p.empty ? tr("split.empty") : (p.fingerprint?.hostname ?? p.name)}</span>
+                          {vendorName && !p.closed && <span className="shrink-0 text-[11px] text-ink-500">{vendorName}</span>}
+                          <span className="flex-1" />
+                          {!p.empty && (
+                            <button onClick={() => detachPane(t.key, p.key)} title={tr("split.detach")} aria-label={tr("split.detach")} data-testid="pane-detach"
+                              className="grid h-5 w-5 place-items-center rounded text-ink-500 hover:bg-ink-800 hover:text-ink-100"><SquareArrowOutUpRight size={12} aria-hidden /></button>
+                          )}
+                          <button onClick={() => closePane(t.key, p.key)} title={tr("split.closePane")} aria-label={tr("split.closePane")} data-testid="pane-close"
+                            className="grid h-5 w-5 place-items-center rounded text-ink-500 hover:bg-ink-800 hover:text-ink-100"><X size={13} aria-hidden /></button>
+                        </div>
+                      )}
+                      <div className="relative flex min-h-0 flex-1" onMouseDown={p.empty ? focus : undefined}>
+                        {p.empty ? (
+                          <PanePicker nodes={nodes}
+                            open={termPanes.filter((x) => !x.empty && !t.panes.includes(x)).map((x) => ({ key: x.key, name: x.fingerprint?.hostname ?? x.name, up: !x.closed }))}
+                            onMove={(k) => fillPane(t.key, p.key, k)}
+                            onSaved={(id) => void profilePane(id).then((np) => np && fillPane(t.key, p.key, np))}
+                            onLocal={() => void localPane().then((np) => fillPane(t.key, p.key, np))} />
+                        ) : (
+                          <TerminalPane key={p.epoch} target={p.target} autoReconnect={p.autoReconnect}
+                            active={on} focused={focused}
+                            onFocus={focus}
+                            onState={(patch) => onPaneState(t.key, p, patch)}
+                            onShortcut={(e) => matchShortcut(e, true) !== null}
+                            mirror={mirrorIds.length > 0 && multiTargets.includes(p.key) ? mirrorWrite : undefined}
+                            intercept={p.target.kind === "local" && newTab.intercept ? localIntercept : undefined} />
+                        )}
+                      </div>
                     </div>
                   );
-                })}
+                })))}
                 {ai?.enabled && live && (
                   <button onClick={explainError} data-testid="explain-float"
                     className="absolute right-4 top-3 z-10 flex items-center gap-1.5 rounded-full border border-brand-500/40 bg-ink-900/90 px-3 py-1 text-xs text-brand-200 shadow-lg shadow-black/40 backdrop-blur transition-colors hover:bg-brand-600 hover:text-white">
@@ -932,6 +1072,28 @@ export function App() {
       {settings !== null && (
         <SettingsDialog initial={settings} onClose={() => setSettings(null)} onVaultChanged={refreshVault}
           ai={ai} onAiStatus={onAiStatus} license={license} onLicense={setLicense} update={update} onUpdate={setUpdate} />
+      )}
+      {splitMenu && (
+        <div className="fixed inset-0 z-50" onMouseDown={() => setSplitMenu(null)} onContextMenu={(e) => { e.preventDefault(); setSplitMenu(null); }}>
+          <div role="menu" data-testid="split-menu" className="absolute min-w-[220px] overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl shadow-black/50"
+            style={{ left: splitMenu.x, top: splitMenu.y }} onMouseDown={(e) => e.stopPropagation()}>
+            {([
+              { id: "right", label: tr("actions.splitRight"), keys: shortcutHint("splitRight"), run: () => split("row"), off: (activeTerm?.panes.length ?? 4) >= MAX_PANES },
+              { id: "down", label: tr("actions.splitDown"), keys: shortcutHint("splitDown"), run: () => split("col"), off: (activeTerm?.panes.length ?? 4) >= MAX_PANES },
+              { id: "grid", label: tr("split.grid"), run: grid2x2, off: !activeTerm },
+              { id: "unsplit", label: tr("split.unsplit"), run: unsplit, off: (activeTerm?.panes.length ?? 0) < 2, sep: true },
+            ] as { id: string; label: string; keys?: string; run: () => void; off: boolean; sep?: boolean }[]).map((it) => (
+              <div key={it.id}>
+                {it.sep && <div className="my-1 h-px bg-ink-700" role="separator" />}
+                <button role="menuitem" disabled={it.off} data-split={it.id} onClick={() => { setSplitMenu(null); it.run(); }}
+                  className="group flex h-6 w-full items-center justify-between gap-8 pl-6 pr-3 text-left text-[13px] text-ink-100 hover:bg-brand-600 hover:text-white disabled:text-ink-600 disabled:hover:bg-transparent">
+                  <span>{it.label}</span>
+                  {it.keys && <kbd className="font-sans text-[11px] text-ink-500 group-hover:text-white/80">{it.keys}</kbd>}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
       {vendorMenu && (() => {
         const pane = termPanes.find((p) => p.key === vendorMenu.paneKey);

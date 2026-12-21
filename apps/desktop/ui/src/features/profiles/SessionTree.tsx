@@ -26,6 +26,8 @@ interface Props {
   onConnect: (id: string) => void;
   /** Conecta y abre el panel SFTP bajo la terminal (solo sesiones SSH). */
   onOpenSftp?: (id: string) => void;
+  /** Añade la sesión como panel de la pestaña activa. */
+  onOpenSplit?: (id: string) => void;
   /** Carpeta: abre todas sus sesiones (y las de sus subcarpetas); `multi` = además Multi-Exec. */
   onConnectAll: (ids: string[], multi: boolean) => void;
   onEdit: (req: EditRequest) => void;
@@ -63,7 +65,7 @@ export function StatusDot({ status, title }: { status?: SessionStatus; title?: s
 }
 
 /** Árbol de sesiones: doble clic conecta, arrastrar mueve, clic derecho abre el menú. */
-export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onConnectAll, onEdit, onChanged, onNotice }: Props) {
+export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onOpenSplit, onConnectAll, onEdit, onChanged, onNotice }: Props) {
   const t = useT();
   const dialogs = useDialogs();
   const [ui] = useUiSettings();
@@ -234,6 +236,7 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onC
     }
     return (<>
       {item(t("tree.connect"), () => onConnect(node.id), { keys: "Enter", bold: true })}
+      {onOpenSplit && item(t("tree.openSplit"), () => onOpenSplit(node.id))}
       {onOpenSftp && (node.settings.protocol ?? "ssh") === "ssh" && !node.settings.serial && item(t("tree.openSftp"), () => onOpenSftp(node.id), { keys: shortcutHint("sftp") })}
       {sep}
       {item(t("tree.edit"), () => onEdit({ mode: "edit", node }), { keys: "F4" })}
