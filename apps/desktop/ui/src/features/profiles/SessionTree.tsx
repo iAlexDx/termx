@@ -198,27 +198,28 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onC
       );
     });
 
-  const item = (label: string, action: () => void, opts: { danger?: boolean; keys?: string } = {}) => (
-    <button role="menuitem" className={`flex w-full items-center justify-between gap-6 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${opts.danger ? "text-red-400 hover:bg-red-500/10" : "text-ink-200 hover:bg-ink-700/70 hover:text-ink-50"}`}
+  // Menú de escritorio clásico: filas de 24 px, la acción por defecto en negrita, atajo en gris
+  // a la derecha y la fila entera del color de marca al pasar el ratón.
+  const item = (label: string, action: () => void, opts: { keys?: string; bold?: boolean } = {}) => (
+    <button role="menuitem" className={`group flex h-6 w-full items-center justify-between gap-8 pl-6 pr-3 text-left text-[13px] text-ink-100 hover:bg-brand-600 hover:text-white focus:bg-brand-600 focus:text-white focus:outline-none ${opts.bold ? "font-semibold" : ""}`}
       onClick={() => { setMenu(null); action(); }}>
       <span>{label}</span>
-      {opts.keys && <kbd className="font-sans text-[11px] text-ink-500">{opts.keys}</kbd>}
+      {opts.keys && <kbd className="font-sans text-[11px] font-normal text-ink-500 group-hover:text-white/80 group-focus:text-white/80">{opts.keys}</kbd>}
     </button>
   );
-  const sep = <div className="my-1 h-px bg-ink-700/70" role="separator" />;
+  const sep = <div className="my-1 h-px bg-ink-700" role="separator" />;
 
   const menuBody = (node: ProfileNode | null) => {
     if (node === null) {
       return (<>
-        {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: null }))}
+        {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: null }), { bold: true })}
         {item(t("tree.newFolderHere"), () => onEdit({ mode: "new", kind: "folder", parent: null }))}
       </>);
     }
     if (node.kind === "folder") {
       const ids = sessionsUnder(nodes, node.id).map((s) => s.id);
       return (<>
-        <div className="px-2.5 pb-1.5 pt-1 text-xs text-ink-500"><strong className="text-ink-200">{node.name}</strong> · {t("tree.folderCount", { n: ids.length, live: ids.filter((i) => status[i] === "up").length })}</div>
-        {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: node.id }))}
+        {item(t("tree.newSessionHere"), () => onEdit({ mode: "new", kind: "session", parent: node.id }), { bold: true })}
         {item(t("tree.newSubfolder"), () => onEdit({ mode: "new", kind: "folder", parent: node.id }))}
         {ids.length > 0 && sep}
         {ids.length > 0 && item(t("tree.connectAll"), () => onConnectAll(ids, false))}
@@ -228,12 +229,11 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onC
         {item(t("tree.rename"), () => void rename(node), { keys: "F2" })}
         {node.parent && item(t("tree.moveRoot"), () => run(() => profileMove(node.id, null, null)))}
         {sep}
-        {item(t("tree.deleteFolder_"), () => void remove(node), { danger: true })}
+        {item(t("tree.deleteFolder_"), () => void remove(node))}
       </>);
     }
     return (<>
-      <div className="px-2.5 pb-1.5 pt-1 text-xs text-ink-500"><strong className="text-ink-200">{node.name}</strong>{hostOf(node) ? ` · ${hostOf(node)}` : ""}</div>
-      {item(t("tree.connect"), () => onConnect(node.id), { keys: "Enter" })}
+      {item(t("tree.connect"), () => onConnect(node.id), { keys: "Enter", bold: true })}
       {onOpenSftp && (node.settings.protocol ?? "ssh") === "ssh" && !node.settings.serial && item(t("tree.openSftp"), () => onOpenSftp(node.id), { keys: shortcutHint("sftp") })}
       {sep}
       {item(t("tree.edit"), () => onEdit({ mode: "edit", node }), { keys: "F4" })}
@@ -244,7 +244,7 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onC
       {item(t("tree.rename"), () => void rename(node), { keys: "F2" })}
       {node.parent && item(t("tree.moveRoot"), () => run(() => profileMove(node.id, null, null)))}
       {sep}
-      {item(t("common.delete"), () => void remove(node), { danger: true })}
+      {item(t("common.delete"), () => void remove(node))}
     </>);
   };
 
@@ -292,7 +292,7 @@ export function SessionTree({ nodes, status, vendors, onConnect, onOpenSftp, onC
       )}
       {menu && (
         <div className="fixed inset-0 z-50" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}>
-          <div role="menu" className="absolute min-w-56 rounded-lg border border-ink-700/80 bg-ink-800/95 p-1 shadow-xl shadow-black/50 backdrop-blur"
+          <div role="menu" className="absolute min-w-[220px] overflow-hidden rounded-md border border-ink-700 bg-ink-800 py-1 shadow-xl shadow-black/50"
             style={{ left: Math.min(menu.x, window.innerWidth - 250), top: Math.min(menu.y, window.innerHeight - 340) }}
             onMouseDown={(e) => e.stopPropagation()}>
             {menuBody(menu.node)}

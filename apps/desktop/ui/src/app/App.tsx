@@ -43,7 +43,7 @@ import { Logo } from "../components/Logo";
 import { useTheme } from "../features/theme/ThemeProvider";
 import { THEME_IDS } from "../features/theme/themes";
 import { SettingsDialog, type SectionId } from "../features/settings/SettingsDialog";
-import { SIDEBAR, useUiSettings } from "../features/settings/uiSettings";
+import { DOCK, SIDEBAR, UI_DEFAULTS, dockMax, useUiSettings } from "../features/settings/uiSettings";
 import { TransferTab, type TransferInit } from "../features/transfers/TransferTab";
 import { SessionFinder } from "../features/finder/SessionFinder";
 
@@ -106,6 +106,13 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [view, setView] = useState<View>("sessions");
   const [dock, setDock] = useState<Dock | null>(null);
+  // Alto de la ventana: limita el panel inferior (alto - 260 px) al encoger la ventana.
+  const [winH, setWinH] = useState(() => window.innerHeight);
+  useEffect(() => {
+    const on = () => setWinH(window.innerHeight);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
   const [tunnelsOpen, setTunnelsOpen] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   /** `undefined` = editor cerrado; `null` = snippet nuevo. */
@@ -541,14 +548,29 @@ export function App() {
   };
 
   // Redimensionar la barra lateral arrastrando su borde.
-  const startResize = (e: React.MouseEvent) => {
+  /** Bordes arrastrables: barra lateral (ancho) y panel bajo la terminal (alto). */
+  const drag = (e: React.MouseEvent, axis: "x" | "y", apply: (delta: number) => void) => {
     e.preventDefault();
-    const x0 = e.clientX;
-    const w0 = ui.sidebarWidth;
-    const move = (ev: MouseEvent) => setUi({ sidebarWidth: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, w0 + ev.clientX - x0)) });
-    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    const p0 = axis === "x" ? e.clientX : e.clientY;
+    const cursor = document.body.style.cursor;
+    document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
+    const move = (ev: MouseEvent) => apply((axis === "x" ? ev.clientX : ev.clientY) - p0);
+    const up = () => {
+      document.body.style.cursor = cursor;
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
+  };
+  const startResize = (e: React.MouseEvent) => {
+    const w0 = ui.sidebarWidth;
+    drag(e, "x", (d) => setUi({ sidebarWidth: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, w0 + d)) }));
+  };
+  const dockHeight = Math.min(ui.dockHeight, dockMax(winH));
+  const startDockResize = (e: React.MouseEvent) => {
+    const h0 = dockHeight;
+    drag(e, "y", (d) => setUi({ dockHeight: Math.min(dockMax(window.innerHeight), Math.max(DOCK.min, h0 - d)) }));
   };
 
   const rail: { id: View; label: string; icon: typeof ListTree; hint?: string }[] = [
@@ -695,7 +717,8 @@ export function App() {
                   <CopilotOff onSettings={() => setSettings("ai")} />
                 </>
               ))}
-              <div onMouseDown={startResize} aria-hidden className="absolute -right-0.5 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-brand-500/40" />
+              <div onMouseDown={startResize} onDoubleClick={() => setUi({ sidebarWidth: UI_DEFAULTS.sidebarWidth })} aria-hidden data-testid="sidebar-resize"
+                className="absolute -right-[3px] top-0 z-10 h-full w-1.5 cursor-col-resize transition-colors hover:bg-brand-500/60" />
             </aside>
           )}
 
@@ -848,8 +871,10 @@ export function App() {
               </div>
             )}
             {shownDock && (
-              <div data-testid="dock" data-dock={shownDock} className="flex h-[250px] shrink-0 border-t border-ink-800/80 bg-ink-900"
+              <div data-testid="dock" data-dock={shownDock} className="relative flex shrink-0 border-t border-ink-800/80 bg-ink-900" style={{ height: dockHeight }}
                 onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.stopPropagation(); setDock(null); } }}>
+                <div onMouseDown={startDockResize} onDoubleClick={() => setUi({ dockHeight: UI_DEFAULTS.dockHeight })} aria-hidden data-testid="dock-resize"
+                  className="absolute inset-x-0 -top-[3px] z-10 h-1.5 cursor-row-resize transition-colors hover:bg-brand-500/60" />
                 {shownDock === "sftp" && (
                   <SftpPanel sessionId={sshId} notSsh={liveNotSsh} name={focusedPane?.fingerprint?.hostname ?? focusedPane?.name ?? ""}
                     onOpenTransfers={transfersFromPane} />

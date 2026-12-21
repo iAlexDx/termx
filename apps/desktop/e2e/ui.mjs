@@ -175,6 +175,29 @@ try {
   await sleep(300);
   await shot("ui-03-sftp");
 
+  // 4a) Bordes arrastrables: el panel crece 60 px hacia arriba y el doble clic lo restablece.
+  const dockH = () => exec(`return document.querySelector('[data-testid="dock"]').getBoundingClientRect().height`);
+  expect(Math.round(await dockH()) === 250, `alto inicial del panel: ${await dockH()}`);
+  await exec(`const h = document.querySelector('[data-testid="dock-resize"]'); const r = h.getBoundingClientRect();
+    const o = (t, y) => new MouseEvent(t, { bubbles: true, clientX: r.left + 50, clientY: y });
+    h.dispatchEvent(o("mousedown", r.top)); window.dispatchEvent(o("mousemove", r.top - 60)); window.dispatchEvent(o("mouseup", r.top - 60));`);
+  await waitTrue(async () => Math.round(await dockH()) === 310, "el borde del panel no cambió el alto");
+  await exec(`document.querySelector('[data-testid="dock-resize"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+  await waitTrue(async () => Math.round(await dockH()) === 250, "el doble clic no restableció el alto");
+  await exec(`const h = document.querySelector('[data-testid="sidebar-resize"]'); const r = h.getBoundingClientRect();
+    const o = (t, x) => new MouseEvent(t, { bubbles: true, clientX: x, clientY: r.top + 50 });
+    h.dispatchEvent(o("mousedown", r.left)); window.dispatchEvent(o("mousemove", r.left + 1000)); window.dispatchEvent(o("mouseup", r.left + 1000));`);
+  await waitTrue(async () => Math.round(await exec(`return document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width`)) === 560, "la barra lateral no llegó a 560 px");
+  await exec(`document.querySelector('[data-testid="sidebar-resize"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+
+  // 4c) Menú contextual clásico del árbol: sin cabecera y la acción por defecto en negrita.
+  await exec(`const r = document.querySelector('[role=treeitem] [data-kind="session"], [role=treeitem][data-kind="session"]') ?? document.querySelector('[role=treeitem]');
+    const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 10 }));`);
+  await waitFind(() => css('[role=menu] [role=menuitem]'));
+  expect(await exec(`return document.querySelector('[role=menu] [role=menuitem]').className.includes("font-semibold")`), "la primera opción no va en negrita");
+  await shot("ui-03c-menu");
+  await exec(`document.querySelector('[role=menu]').parentElement.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
+
   // 4b) Scripts en la misma franja: tarjetas con descripción, "Ejecutar en <sesión>" y registro a la derecha.
   await click(await css('[data-testid="session-tools"] [data-dock="scripts"]'));
   await waitFind(() => xp(`//*[@data-script="interfaces-caidas.lua"]//*[contains(., "interfaces caídas")]`), 10000);

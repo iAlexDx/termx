@@ -21,6 +21,8 @@ export interface UiSettings {
   /** Barra lateral (se recuerda entre arranques). */
   sidebarOpen: boolean;
   sidebarWidth: number;
+  /** Alto del panel SFTP/Scripts bajo la terminal. */
+  dockHeight: number;
 }
 
 const KEY = "termx.ui";
@@ -36,11 +38,15 @@ export const UI_DEFAULTS: UiSettings = {
   showLegend: true,
   sidebarOpen: true,
   sidebarWidth: 272,
+  dockHeight: 250,
 };
 
 export const FONT_SIZE = { min: 10, max: 22 };
 export const SCROLLBACK = { min: 1_000, max: 200_000 };
-export const SIDEBAR = { min: 220, max: 520 };
+export const SIDEBAR = { min: 200, max: 560 };
+/** El máximo real del panel inferior depende de la ventana: alto - 260 px (ver dockMax). */
+export const DOCK = { min: 120, max: 2000 };
+export const dockMax = (windowHeight: number) => Math.max(DOCK.min, windowHeight - 260);
 
 const clamp = (v: unknown, lo: number, hi: number, def: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : def;
@@ -51,6 +57,7 @@ export function sanitize(raw: Partial<UiSettings> | null): UiSettings {
   s.fontSize = clamp(s.fontSize, FONT_SIZE.min, FONT_SIZE.max, UI_DEFAULTS.fontSize);
   s.scrollback = clamp(s.scrollback, SCROLLBACK.min, SCROLLBACK.max, UI_DEFAULTS.scrollback);
   s.sidebarWidth = clamp(s.sidebarWidth, SIDEBAR.min, SIDEBAR.max, UI_DEFAULTS.sidebarWidth);
+  s.dockHeight = clamp(s.dockHeight, DOCK.min, DOCK.max, UI_DEFAULTS.dockHeight);
   if (!CURSOR_STYLES.includes(s.cursorStyle)) s.cursorStyle = UI_DEFAULTS.cursorStyle;
   for (const k of ["cursorBlink", "copyOnSelect", "rightClickPaste", "autoName", "showHost", "showLegend", "sidebarOpen"] as const) {
     if (typeof s[k] !== "boolean") s[k] = UI_DEFAULTS[k];
