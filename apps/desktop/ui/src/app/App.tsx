@@ -37,6 +37,7 @@ import { loggingGet } from "../ipc/logging";
 import {
   ArrowLeftRight, Columns2, Copy, FolderLock, FolderSync, Layers, ListTree, Lock, LockOpen, Plug, Plus, Search, Settings,
   Sparkles, SquareCode, SquareTerminal, X,
+  FileCode2,
 } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { useTheme } from "../features/theme/ThemeProvider";
@@ -84,7 +85,7 @@ type Tab =
   | { key: number; kind: "xfer"; connectedTo: string | null };
 type TermTab = Extract<Tab, { kind: "term" }>;
 
-type View = "sessions" | "sftp" | "snippets" | "copilot";
+type View = "sessions" | "sftp" | "snippets" | "scripts" | "copilot";
 
 const MAX_PANES = 4;
 let nextKey = 1;
@@ -115,7 +116,6 @@ export function App() {
   /** Se incrementa para pedir al copiloto "explicar el último error" (0 = nada pendiente). */
   const [explainReq, setExplainReq] = useState(0);
   const [license, setLicense] = useState<LicenseStatus | null>(null);
-  const [scriptsOpen, setScriptsOpen] = useState(false);
   const [settings, setSettings] = useState<SectionId | null>(null);
   /** Actualización encontrada (al arrancar o a mano) y aún no instalada. */
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -418,6 +418,7 @@ export function App() {
       case "finder": setFinder(""); break;
       case "settings": setSettings("general"); break;
       case "log": void toggleLog(); break;
+      case "scripts": showView("scripts"); break;
       case "newTab": openNewTab(); break;
       case "closePane":
         if (activeTerm && focusedPane) closePane(activeTerm.key, focusedPane.key);
@@ -478,7 +479,7 @@ export function App() {
     ...(canLog ? [{ id: "log", label: recording ? tr("ui.logStop") : tr("ui.logStart"), hint: shortcutHint("log"), run: () => void toggleLog() }] : []),
     { id: "multiExec", label: tr("actions.multiExec"), hint: shortcutHint("multiExec"), run: () => setMultiOpen((o) => !o) },
     { id: "aiSettings", label: tr("actions.aiSettings"), run: () => setSettings("ai") },
-    { id: "scripts", label: tr("actions.scripts"), run: () => setScriptsOpen((o) => !o) },
+    { id: "scripts", label: tr("actions.scripts"), hint: shortcutHint("scripts"), run: () => showView("scripts") },
     { id: "license", label: tr("actions.license"), run: () => setSettings("license") },
     ...(ai?.enabled ? [
       { id: "copilot", label: tr("actions.copilot"), hint: shortcutHint("copilot"), run: () => { setView("copilot"); setUi({ sidebarOpen: true }); } },
@@ -532,6 +533,7 @@ export function App() {
     { id: "sessions", label: tr("tree.title"), icon: ListTree },
     ...(sftpOk ? [{ id: "sftp" as View, label: tr("sftp.title"), icon: FolderLock }] : []),
     { id: "snippets", label: tr("snippets.title"), icon: SquareCode },
+    { id: "scripts", label: tr("actions.scripts"), icon: FileCode2, hint: shortcutHint("scripts") },
     ...(ai?.available && hasCap("ai") ? [{ id: "copilot" as View, label: tr("ai.copilot"), icon: Sparkles, hint: shortcutHint("copilot") }] : []),
   ];
 
@@ -659,6 +661,14 @@ export function App() {
                   <SnippetList snippets={snippets} vendor={vendor} canSend={!!live} multi={mirrorIds.length > 0}
                     onSend={sendSnippet} onEdit={setEditingSnippet} />
                 </>
+              )}
+              {shownView === "scripts" && (
+                <ScriptsPanel multi={mirrorIds.length > 0}
+                  targets={mirrorIds.length > 0
+                    ? liveSessions.filter((x) => mirrorIds.includes(x.sessionId)).map((x) => ({ id: x.sessionId, name: x.name }))
+                    : live && focusedPane ? [{ id: live.id, name: focusedPane.fingerprint?.hostname ?? focusedPane.name }] : []}
+                  allowed={allows(license, "scripting")} onUpgrade={() => setSettings("license")}
+                  onClose={() => setUi({ sidebarOpen: false })} />
               )}
               {shownView === "copilot" && (ai?.enabled ? (
                 <Suspense fallback={null}>
@@ -799,11 +809,6 @@ export function App() {
                   </button>
                 )}
               </main>
-              {scriptsOpen && (
-                <ScriptsPanel session={live && focusedPane ? { id: live.id, name: focusedPane.fingerprint?.hostname ?? focusedPane.name } : null}
-                  allowed={allows(license, "scripting")} onUpgrade={() => setSettings("license")}
-                  onClose={() => setScriptsOpen(false)} />
-              )}
             </div>
           </div>
         </div>

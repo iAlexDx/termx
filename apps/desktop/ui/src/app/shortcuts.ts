@@ -1,6 +1,6 @@
 export type Shortcut =
   | "palette" | "newTab" | "closePane" | "splitRight" | "splitDown" | "nextTab" | "prevTab" | "reconnect" | "multiExec" | "copilot"
-  | "finder" | "settings" | "log";
+  | "finder" | "settings" | "log" | "scripts";
 
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
@@ -28,6 +28,7 @@ export function matchShortcut(e: KeyboardEvent, inTerminal: boolean): Shortcut |
     case "g": return "copilot";
     case "f": return "finder";
     case "l": return "log";
+    case "y": return "scripts";
     default: return null;
   }
 }
@@ -37,7 +38,7 @@ export const shortcutHint = (s: Shortcut) => {
   const c = isMac ? "⌘" : "Ctrl+";
   return {
     palette: `${m}K`, newTab: `${m}T`, closePane: `${m}W`, splitRight: `${m}D`, splitDown: `${m}E`, nextTab: "Ctrl+Tab",
-    prevTab: "Ctrl+Shift+Tab", reconnect: `${m}R`, multiExec: `${m}B`, copilot: `${m}G`, finder: `${c}F`, settings: `${c},`, log: `${m}L`,
+    prevTab: "Ctrl+Shift+Tab", reconnect: `${m}R`, multiExec: `${m}B`, copilot: `${m}G`, finder: `${c}F`, settings: `${c},`, log: `${m}L`, scripts: `${m}Y`,
   }[s];
 };
 
@@ -53,6 +54,7 @@ export const SHORTCUT_LIST: { label: string; keys: string }[] = [
   { label: "shortcuts.reconnect", keys: shortcutHint("reconnect") },
   { label: "shortcuts.multiExec", keys: shortcutHint("multiExec") },
   { label: "shortcuts.log", keys: shortcutHint("log") },
+  { label: "shortcuts.scripts", keys: shortcutHint("scripts") },
   { label: "shortcuts.copilot", keys: shortcutHint("copilot") },
   { label: "shortcuts.settings", keys: shortcutHint("settings") },
 ];

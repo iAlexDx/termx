@@ -172,6 +172,16 @@ try {
   await waitFind(() => xp(`//*[@data-testid="sftp-panel"]//*[contains(., "running-config.txt")]`), 10000);
   await sleep(300);
   await shot("ui-03-sftp");
+
+  // 4b) Scripts en la columna de iconos: lista con descripción, "Ejecutar en <sesión>" y registro fijo.
+  await click(await css('[data-view="scripts"]'));
+  await waitFind(() => xp(`//*[@data-script="interfaces-caidas.lua"]//*[contains(., "interfaces caídas")]`), 10000);
+  await waitFind(() => xp(`//*[@data-script="version.py"]//*[@data-testid="script-run"][contains(., "Ejecutar en")]`));
+  await click(await css('[data-script="interfaces-caidas.lua"] [data-testid="script-code"]'));
+  await waitFind(() => css('[data-testid="script-editor"]'));
+  expect(await exists('[data-testid="script-log"]'), "falta el registro de scripts");
+  await sleep(300);
+  await shot("ui-03b-scripts");
   await click(await css('[data-view="sessions"]'));
 
   // 5) Ajustes: idioma (solo aquí), apariencia y terminal.
