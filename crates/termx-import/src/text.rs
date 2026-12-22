@@ -84,3 +84,33 @@ pub fn dest(s: &str) -> Option<(String, u16)> {
     let (host, port) = host_port(s)?;
     (!host.is_empty()).then_some((host, port?))
 }
+
+/// Palabras separadas por espacios, con comillas dobles; ` #` empieza un comentario.
+pub fn words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut any) = (false, false);
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '#' if !quoted && !any => break,
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    out
+}

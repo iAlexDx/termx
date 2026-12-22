@@ -12,7 +12,8 @@ pub fn parse(text: &str) -> Parsed {
     let mut out = Parsed::default();
     let mut folder: Option<Vec<String>> = None;
     for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
+        // Un nombre de sesión también puede empezar por `[`: `[SW-01][10.0.0.1]=#109#…`.
+        if line.starts_with('[') && line.ends_with(']') {
             folder = line.starts_with("[Bookmarks").then(Vec::new);
             continue;
         }
@@ -73,7 +74,8 @@ fn session(name: &str, folder: &[String], def: &str, out: &mut Parsed) {
         "7" => return out.skip("SFTP"),
         "10" => return out.skip("Shell"),
         "11" => return out.skip("Browser"),
-        _ => return out.skip("?"),
+        "14" => return out.skip("WSL"),
+        n => return out.skip(&format!("MobaXterm #{n}")),
     };
     let mut warnings = Vec::new();
     let notes = groups
@@ -83,19 +85,21 @@ fn session(name: &str, folder: &[String], def: &str, out: &mut Parsed) {
     let mut jumps = Vec::new();
 
     let settings = if protocol == Protocol::Serial {
-        // Sin documentar: el puerto y la velocidad se buscan por su forma, y se avisa.
+        // Sin documentar, deducido de exportaciones reales: el puerto va en el campo 8
+        // (`COM7  (USB-SERIAL CH340 (COM7))`) o, en versiones viejas, solo en el nombre.
         let com = f
             .iter()
             .copied()
             .chain([name])
             .find_map(com_port)
             .unwrap_or_default();
-        let baud = f
-            .iter()
-            .skip(1)
-            .filter_map(|x| x.parse::<u32>().ok())
-            .find(|b| BAUDS.contains(b));
-        warnings.push(warning("serialGuess", &*com));
+        let baud = baud(get(2));
+        let code = if baud.is_some() {
+            "serialCheck"
+        } else {
+            "serialGuess"
+        };
+        warnings.push(warning(code, &*com));
         Settings {
             protocol: Some(protocol),
             serial: Some(SerialSettings {
@@ -151,9 +155,15 @@ fn session(name: &str, folder: &[String], def: &str, out: &mut Parsed) {
     });
 }
 
-const BAUDS: [u32; 14] = [
-    110, 300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 38400, 57600, 115_200, 230_400, 921_600,
-];
+/// Velocidad: `1115200` = 1 000 000 + 115 200. Un número pequeño es la posición en un menú de
+/// versiones viejas, que no se puede traducir con seguridad.
+fn baud(s: &str) -> Option<u32> {
+    match s.parse::<u32>().ok()? {
+        n @ 1_000_110.. => Some(n - 1_000_000),
+        n @ 110..1_000_000 => Some(n),
+        _ => None,
+    }
+}
 
 /// `COM3` suelto o dentro de "USB Serial Port (COM3)".
 fn com_port(s: &str) -> Option<String> {

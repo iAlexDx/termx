@@ -227,6 +227,13 @@ fn add(name: &str, v: &Values, out: &mut Parsed) {
                 key: None,
             });
         }
+        5 if protocol == Protocol::Ssh => {
+            let cmd = get("ProxyTelnetCommand").unwrap_or_default();
+            match plink(&cmd) {
+                Some(j) => jumps.push(j),
+                None => warnings.push(warning("proxy", cmd)),
+            }
+        }
         n => {
             let kind = match n {
                 1 => "SOCKS4",
@@ -273,6 +280,39 @@ fn add(name: &str, v: &Values, out: &mut Parsed) {
         warnings,
         ..Default::default()
     });
+}
+
+/// Bastión con el comando de proxy de siempre: `plink -load sesión -nc %host:%port` o
+/// `plink usuario@host -P 22 -nc %host:%port`. Cualquier otra cosa, `None`.
+fn plink(cmd: &str) -> Option<JumpSpec> {
+    let words = crate::text::words(cmd);
+    let program = words.first()?.rsplit(['/', '\\']).next()?;
+    if !matches!(program.to_ascii_lowercase().as_str(), "plink" | "plink.exe") {
+        return None;
+    }
+    let mut spec = JumpSpec::default();
+    let mut forwards = false;
+    let mut it = words[1..].iter();
+    while let Some(w) = it.next() {
+        match w.as_str() {
+            "-nc" => forwards = it.next()? == "%host:%port",
+            "-load" => spec.session = Some(it.next()?.clone()),
+            "-P" => spec.port = Some(it.next()?.parse().ok()?),
+            "-l" => spec.user = Some(it.next()?.clone()),
+            "-i" => spec.key = Some(it.next()?.clone()),
+            "-pw" | "-pwfile" => {
+                it.next()?;
+            }
+            "-v" | "-batch" | "-agent" | "-noagent" | "-ssh" | "-2" | "-a" | "-x" | "-T" => {}
+            w if w.starts_with('-') || !spec.host.is_empty() => return None,
+            w => (spec.host, spec.user) = split_user(w, spec.user.take()),
+        }
+    }
+    if spec.session.is_none() {
+        // plink también admite el nombre de una sesión guardada como host.
+        spec.session = non_empty(&spec.host);
+    }
+    (forwards && spec.session.is_some()).then_some(spec)
 }
 
 /// Lista separada por comas; `\` escapa comas e iguales.

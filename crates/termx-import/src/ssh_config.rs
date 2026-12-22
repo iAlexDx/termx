@@ -9,7 +9,7 @@ use termx_profiles::{Protocol, Settings, TunnelKind, TunnelSpec};
 
 use crate::{
     Draft, JumpSpec, Parsed, Warning, key_file, non_empty, port_setting,
-    text::{bind_port, dest, home, host_port},
+    text::{bind_port, dest, home, host_port, words},
     warning,
 };
 
@@ -49,36 +49,6 @@ pub fn directive(line: &str) -> Option<(String, String)> {
     let rest = line[end..].trim_start();
     let rest = rest.strip_prefix('=').unwrap_or(rest).trim();
     Some((line[..end].to_ascii_lowercase(), rest.into()))
-}
-
-/// Palabras separadas por espacios, con comillas dobles; ` #` empieza un comentario.
-fn words(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let (mut quoted, mut any) = (false, false);
-    for c in s.chars() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                any = true;
-            }
-            '#' if !quoted && !any => break,
-            c if c.is_whitespace() && !quoted => {
-                if any {
-                    out.push(std::mem::take(&mut cur));
-                }
-                any = false;
-            }
-            c => {
-                cur.push(c);
-                any = true;
-            }
-        }
-    }
-    if any {
-        out.push(cur);
-    }
-    out
 }
 
 /// `*` y `?`, sin distinguir mayúsculas.

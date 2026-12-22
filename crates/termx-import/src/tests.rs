@@ -209,6 +209,11 @@ const PUTTY_REG: &str = r#"Windows Registry Editor Version 5.00
 "ProxyHost"="socks.example"
 "ProxyPort"=dword:00000438
 
+[HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\plink]
+"HostName"="10.1.0.4"
+"ProxyMethod"=dword:00000005
+"ProxyTelnetCommand"="\"C:\\Program Files\\PuTTY\\plink.exe\" -v -load puerta -nc %host:%port"
+
 [HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\consola]
 "Protocol"="serial"
 "SerialLine"="COM4"
@@ -233,7 +238,8 @@ fn putty_reg_en_utf16() {
     bytes.extend(crlf.encode_utf16().flat_map(u16::to_le_bytes));
     let i = read("putty.reg", &bytes);
     assert_eq!(i.source, Source::Putty);
-    assert_eq!(i.sessions.len(), 4, "{:#?}", i.sessions);
+    assert_eq!(i.sessions.len(), 5, "{:#?}", i.sessions);
+    assert_eq!(jump(&i, "plink").unwrap().name, "puerta");
     let mx = by(&i, "Sitio México");
     assert_eq!(mx.settings.host.as_deref(), Some("10.1.0.1"));
     assert_eq!(mx.settings.username.as_deref(), Some("admin"));
@@ -290,8 +296,10 @@ puerta=#109#0%vpn.example%2222%salto%%-1%-1%%%%%0%0%0%_ProfileDir_\\.ssh\\id.ppk
 \r\n[Bookmarks_1]\r\nSubRep=Clientes\\M\u{e9}xico\r\nImgNum=41\r\n\
 core=01=#109#0%10.3.0.1%22%<default>%%-1%-1%%vpn.example%2222%salto%0%0%0%%%-1%0%0%0%%1080%%0%0%1#MobaFont%10#0# #-1\r\n\
 doble= #109#0%10.3.0.2%22%[cred]%%-1%-1%%a.example__PIPE__b.example%22__PIPE__2200%u1__PIPE__u2%0%0%0%_CurrentDrive_:\\k\\id%__PIPE__%-1%0%0%3%px.example%3128%%0%0%1#MobaFont%10#0# #-1\r\n\
+[SW-01][10.3.0.8]= #109#0%10.3.0.8%22%%%#MobaFont%10#0# #-1\r\n\
 viejo=#98#1%10.3.0.3%2323%admin%%2#MobaFont%10#0# #-1\r\n\
-COM7  (USB Serial Port (COM7))=#131#8%-2%1007%115200%3%0%0%1%2%COM7#MobaFont%10#0# #-1\r\n\
+COM7  (USB Serial Port (COM7))=#131#8%-2%1115200%3%0%0%1%2%COM7  (USB Serial Port (COM7))#MobaFont%10#0# #-1\r\n\
+COM4  (STLink (COM4))= #131#8%0%7%3%0%0%1%2#MobaFont%10#0# #-1\r\n\
 win=#91#4%10.3.0.4%3389%admin#MobaFont%10#0# #-1\r\n\
 win2=#91#4%10.3.0.5%3389%admin#MobaFont%10#0# #-1\r\n\
 \r\n[Misc]\r\nx=#109#0%9.9.9.9%22%#a#0# #-1\r\n";
@@ -318,6 +326,7 @@ fn mobaxterm_carpetas_gateways_y_tipos() {
     let first = &i.sessions[last.jump.unwrap()];
     assert_eq!(first.settings.username.as_deref(), Some("u1"));
 
+    assert_eq!(by(&i, "[SW-01][10.3.0.8]").folder, ["Clientes", "México"]);
     let t = by(&i, "viejo");
     assert_eq!(
         (t.settings.protocol, t.settings.port),
@@ -326,7 +335,10 @@ fn mobaxterm_carpetas_gateways_y_tipos() {
     let com = by(&i, "COM7  (USB Serial Port (COM7))");
     let s = com.settings.serial.as_ref().unwrap();
     assert_eq!((s.port.as_str(), s.baud_rate), ("COM7", 115_200));
-    assert_eq!(codes(com), ["serialGuess"]);
+    assert_eq!(codes(com), ["serialCheck"]);
+    let old = by(&i, "COM4  (STLink (COM4))");
+    assert_eq!(old.settings.serial.as_ref().unwrap().port, "COM4");
+    assert_eq!(codes(old), ["serialGuess"]);
     assert_eq!(
         i.skipped,
         [Skipped {
