@@ -138,9 +138,33 @@ writeFileSync(`${HOME}/sesiones.mxtsessions`, Buffer.from(["[Bookmarks]", "SubRe
 mkdirSync(`${HOME}/Config/Sessions/Backbone/Core`, { recursive: true });
 writeFileSync(`${HOME}/Config/Sessions/Backbone/Core/p-01.ini`,
   'S:"Protocol Name"=SSH2\r\nS:"Hostname"=10.4.0.1\r\nD:"[SSH2] Port"=000008ae\r\nS:"Username"=netops\r\nS:"Password V2"=02:secreto\r\nZ:"Description"=00000001\r\n Rack 4\r\n');
+// XML de "Export Settings": pe-lab salta por «interno», que a su vez salta por «puerta».
+const crt = (name, port, firewall) => `<key name="${name}">
+        <dword name="Is Session">1</dword>
+        <string name="Protocol Name">SSH2</string>
+        <string name="Hostname">127.0.0.1</string>
+        <string name="Username">crt</string>
+        <dword name="[SSH2] Port">${port}</dword>
+        <string name="Firewall Name">${firewall}</string>
+        <dword name="Use Global Public Key">0</dword>
+        <string name="Identity Filename V2">${HOME}/.ssh/red.ppk</string>
+      </key>`;
+writeFileSync(`${HOME}/securecrt-bastiones.xml`, `<?xml version="1.0" encoding="UTF-8"?>
+<VanDyke version="3.0">
+  <key name="Sessions">
+    <key name="Backbone">
+      ${crt("pe-lab", 2274, "Session:Saltos\\interno")}
+    </key>
+    <key name="Saltos">
+      ${crt("interno", 2273, "Session:Saltos/puerta-crt")}
+      ${crt("puerta-crt", 2272, "None")}
+    </key>
+  </key>
+</VanDyke>
+`);
 writeFileSync(`${HOME}/otro.dat`, "nada que ver\n");
 
-const fakes = [["linux", 2270], ["cisco", 2271]].map(([p, port]) => spawn(FAKE, ["--persona", p, "--port", String(port)], { stdio: "ignore" }));
+const fakes = [["linux", 2270], ["cisco", 2271], ["linux", 2272], ["linux", 2273], ["juniper", 2274]].map(([p, port]) => spawn(FAKE, ["--persona", p, "--port", String(port)], { stdio: "ignore" }));
 const rows = (st) => exec(`return [...document.querySelectorAll('[data-testid="import-preview"] tr[data-status' + (arguments[0] ? '="' + arguments[0] + '"' : '') + ']')].map((r) => r.innerText)`, [st ?? ""]);
 const load = async (path) => {
   await exec(`return window.__termxImportFile(arguments[0])`, [path]);
@@ -218,7 +242,25 @@ try {
   await runImport();
   await treeHas("Backbone");
 
-  // 6) Repetir el mismo archivo no duplica nada.
+  // 6) SecureCRT con dos bastiones encadenados: se conecta de verdad a través de los dos.
+  await exec(`localStorage.setItem("termx.lang", "es"); location.reload();`);
+  await sleep(800);
+  await openImport();
+  await load(`${HOME}/securecrt-bastiones.xml`);
+  const crtRows = await rows("ready");
+  expect(crtRows.length === 3, "SecureCRT: deben salir 3 sesiones");
+  expect(crtRows.some((r) => r.includes("pe-lab") && r.includes("vía interno")), "SecureCRT: pe-lab debe saltar por interno");
+  expect(crtRows.some((r) => r.includes("interno") && r.includes("vía puerta-crt")), "SecureCRT: interno debe saltar por puerta-crt");
+  await shot("06-securecrt-bastiones");
+  await runImport();
+  const pe = await treeHas("pe-lab");
+  await exec(`arguments[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`, [{ [EL]: pe }]);
+  for (let k = 0; k < 3; k++) { await trustHostKey(); await sleep(500); } // una llave por salto y la del equipo
+  await waitScreen("LAB-MX01", 15000);
+  await sleep(400);
+  await shot("07-securecrt-conectada");
+
+  // 7) Repetir el mismo archivo no duplica nada.
   await openImport();
   await load(`${HOME}/putty.reg`);
   expect((await rows("exists")).length === 3 && (await rows("ready")).length === 0, "la segunda vez todo debe existir");
