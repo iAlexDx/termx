@@ -4,8 +4,10 @@
 //! * Vive mientras la IA está encendida: apagarla mata el proceso y libera toda su memoria.
 //! * Su salida va a un archivo de registro; si no arranca, el error incluye las últimas líneas.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
@@ -126,9 +128,24 @@ impl std::fmt::Debug for ManagedEngine {
     }
 }
 
+/// Un puerto libre. Queda suelto hasta que el motor lo abre, así que no se repite ninguno de
+/// los últimos: si dos motores arrancan a la vez con el mismo, el que muere parece vivo porque
+/// a `/health` le contesta el otro.
 fn free_port() -> std::io::Result<u16> {
-    let l = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-    Ok(l.local_addr()?.port())
+    const REMEMBERED: usize = 1_024;
+    static RECENT: Mutex<VecDeque<u16>> = Mutex::new(VecDeque::new());
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let port = l.local_addr()?.port();
+        if !recent.contains(&port) {
+            if recent.len() == REMEMBERED {
+                recent.pop_front();
+            }
+            recent.push_back(port);
+            return Ok(port);
+        }
+    }
 }
 
 /// Últimas líneas del registro, para explicar por qué no arrancó.
@@ -305,5 +322,18 @@ pub fn reap_stale(log: &Path) {
             cmd.arg("/PID").creation_flags(0x0800_0000);
         }
         let _ = cmd.arg(pid.to_string()).status();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_port_never_repeats_a_recent_one() {
+        // Con ~28 000 puertos al azar, 1 000 peticiones repiten casi seguro si no se recuerdan.
+        let ports: std::collections::HashSet<u16> =
+            (0..1_000).map(|_| free_port().unwrap()).collect();
+        assert_eq!(ports.len(), 1_000);
     }
 }

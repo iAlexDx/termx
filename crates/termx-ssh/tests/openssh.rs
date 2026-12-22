@@ -78,9 +78,21 @@ impl Lab {
             ),
         )
         .unwrap();
+        // OpenSSH 9.8 y posteriores vetan un rato a quien falla varias veces, y aquí se falla a
+        // propósito. Las versiones anteriores no conocen la opción y no arrancarían con ella.
+        let no_penalties = ["-o", "PerSourcePenalties=no"];
+        let knows_penalties = Command::new(SSHD)
+            .args(["-t", "-f"])
+            .arg(p("sshd_config"))
+            .args(no_penalties)
+            .output()
+            .unwrap()
+            .status
+            .success();
         let sshd = Command::new(SSHD)
             .args(["-D", "-e", "-f"])
             .arg(p("sshd_config"))
+            .args(no_penalties.iter().filter(|_| knows_penalties))
             .stderr(std::fs::File::create(p("log")).unwrap())
             .spawn()
             .unwrap();
