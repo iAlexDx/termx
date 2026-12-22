@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use termx_fingerprint::ManualHint;
 use termx_highlight::{HighlightConfig, RuleSet};
+use termx_history::HistoryStore;
 use termx_license::{Feature, Gate, Verifier};
 use termx_profiles::ProfileStore;
 use termx_profiles::snippets::SnippetStore;
@@ -50,6 +51,10 @@ impl Paths {
     }
     pub fn highlight(&self) -> PathBuf {
         self.dir.join("highlight.json")
+    }
+    /// Comandos del autocompletado.
+    pub fn history(&self) -> PathBuf {
+        self.dir.join("history.json")
     }
     pub fn license(&self) -> PathBuf {
         self.dir.join("license.key")
@@ -154,6 +159,9 @@ pub struct AppState {
     pub highlight: Mutex<HighlightConfig>,
     pub highlight_save: tokio::sync::Mutex<()>,
     pub highlight_rules: watch::Sender<Arc<RuleSet>>,
+    /// Historial del autocompletado.
+    pub history: Mutex<HistoryStore>,
+    pub history_save: tokio::sync::Mutex<()>,
     /// Ajuste global de logs; carpetas y sesiones lo cambian campo a campo.
     pub logging: RwLock<LogConfig>,
     /// IA local opcional. Apagada = un `RwLock` con `Disabled` y nada más.
@@ -194,6 +202,12 @@ impl AppState {
             let _ = std::fs::rename(paths.highlight(), backup);
             HighlightConfig::default()
         });
+        let history = HistoryStore::load(&paths.history()).unwrap_or_else(|e| {
+            let backup = paths.history().with_extension("dañado.json");
+            tracing::error!(error = %e, backup = %backup.display(), "historial ilegible");
+            let _ = std::fs::rename(paths.history(), backup);
+            HistoryStore::default()
+        });
         let (highlight_rules, _) = watch::channel(Arc::new(highlight.rule_set()));
         let logging = LogConfig::load(&paths.logging());
         let license = LicenseState::load(&paths.license());
@@ -205,6 +219,8 @@ impl AppState {
             #[cfg(feature = "ai")]
             ai: crate::commands::ai::AiState::load(&paths.ai(), paths.ai_models()),
             highlight: Mutex::new(highlight),
+            history: Mutex::new(history),
+            history_save: tokio::sync::Mutex::new(()),
             logging: RwLock::new(logging),
             highlight_save: tokio::sync::Mutex::new(()),
             highlight_rules,

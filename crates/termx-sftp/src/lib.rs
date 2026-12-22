@@ -19,7 +19,7 @@ use russh_sftp::client::error::Error as SftpProtoError;
 use russh_sftp::protocol::{FileType, StatusCode};
 use serde::Serialize;
 use termx_ssh::{SshConnection, SshError};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const CHUNK: usize = 64 * 1024;
 
@@ -202,6 +202,34 @@ impl SftpClient {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         Ok(Listing { path, entries })
+    }
+
+    /// Últimos `max` bytes de un archivo pequeño (historial de la shell).
+    pub async fn read_tail(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+        let mut file = self
+            .session
+            .open(path)
+            .await
+            .map_err(|e| classify(path, e))?;
+        let size = file
+            .metadata()
+            .await
+            .map_err(|e| classify(path, e))?
+            .size
+            .unwrap_or(0);
+        let start = size.saturating_sub(max);
+        if start > 0 {
+            file.seek(std::io::SeekFrom::Start(start)).await?;
+        }
+        let mut out = Vec::new();
+        file.take(max).read_to_end(&mut out).await?;
+        // La primera línea casi seguro está cortada.
+        if start > 0
+            && let Some(nl) = out.iter().position(|b| *b == b'\n')
+        {
+            out.drain(..=nl);
+        }
+        Ok(out)
     }
 
     pub async fn mkdir(&self, path: &str) -> Result<()> {

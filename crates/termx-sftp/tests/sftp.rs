@@ -238,3 +238,22 @@ async fn sftp_over_a_bastion_and_without_subsystem() {
         Err(SftpError::Unavailable(_))
     ));
 }
+
+#[tokio::test]
+async fn read_tail_starts_at_a_whole_line() {
+    let root = temp("tail");
+    std::fs::write(root.join(".bash_history"), b"uno\ndos\ntres\n").unwrap();
+    let (_conn, sftp) = client(&root).await;
+    assert_eq!(
+        sftp.read_tail("/.bash_history", 100).await.unwrap(),
+        b"uno\ndos\ntres\n"
+    );
+    assert_eq!(
+        sftp.read_tail("/.bash_history", 7).await.unwrap(),
+        b"tres\n"
+    );
+    assert!(matches!(
+        sftp.read_tail("/no-existe", 100).await,
+        Err(SftpError::NotFound(_))
+    ));
+}
