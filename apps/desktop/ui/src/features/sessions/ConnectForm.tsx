@@ -46,7 +46,9 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
   const [host, setHost] = useState("");
   const [port, setPort] = useState(22);
   const [user, setUser] = useState("");
-  const [useKey, setUseKey] = useState(false);
+  const [authMode, setAuthMode] = useState<"password" | "key" | "agent">("password");
+  const useKey = authMode === "key";
+  const useAgent = protocol === "ssh" && authMode === "agent";
   const [password, setPassword] = useState("");
   const [keyPath, setKeyPath] = useState("~/.ssh/id_ed25519");
   const [passphrase, setPassphrase] = useState("");
@@ -100,7 +102,8 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
     setHost(c.host);
     setPort(c.port);
     setUser(c.user);
-    setUseKey(!!c.keyPath);
+    // El comando no dice nada del agente: si estaba elegido, se respeta.
+    setAuthMode((m) => (c.keyPath ? "key" : m === "agent" ? m : "password"));
     if (c.keyPath) setKeyPath(c.keyPath);
     setJumpId(c.jumpId ?? "");
     setLegacy(c.legacy);
@@ -112,6 +115,7 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
     const c = parsed.command;
     if (c.kind === "profile") { onConnectProfile(c.id, keepOpen); return; }
     const target = quickTarget(c, globalLog);
+    if (target.kind === "quick" && !target.auth && useAgent && c.protocol === "ssh") target.auth = { kind: "agent" };
     // Si además escribió la contraseña en el campo, se usa en vez de preguntarla.
     if (target.kind === "quick" && !target.auth && password && c.protocol !== "serial") {
       target.auth = { kind: "password", password };
@@ -137,7 +141,8 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
       ? { protocol, serial, logging: log ? true : undefined }
       : {
         protocol, host: h, port, username: user.trim() || undefined,
-        auth: protocol === "ssh" && useKey ? { kind: "keyFile", path: keyPath, passphraseCredentialId: null } : undefined,
+        auth: protocol === "ssh" && useKey ? { kind: "keyFile", path: keyPath, passphraseCredentialId: null }
+          : useAgent ? { kind: "agent" } : undefined,
         legacyAlgorithms: protocol === "ssh" && legacy ? true : undefined,
         jump: jumpId || undefined, logging: log && !globalLog ? true : undefined,
       };
@@ -167,6 +172,7 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
     if (protocol === "ssh") {
       // Sin contraseña escrita, se pregunta al conectar (no se guarda en ningún sitio).
       auth = useKey ? { kind: "key", path: keyPath, passphrase: passphrase || undefined }
+        : useAgent ? { kind: "agent" }
         : password ? { kind: "password", password } : undefined;
     } else if (password) {
       auth = { kind: "password", password };
@@ -208,7 +214,7 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
             className="min-w-0 flex-1 bg-transparent py-2.5 font-mono text-sm text-ink-50 outline-none placeholder:text-ink-500" />
           <kbd className="rounded border border-ink-700 px-1.5 py-px font-sans text-[10px] text-ink-400">Enter</kbd>
         </div>
-        {settings.preview && cmd.trim() !== "" && <Understood result={parsed} />}
+        {settings.preview && cmd.trim() !== "" && <Understood result={parsed} agent={useAgent} />}
       </div>
       <div className="flex items-center gap-3 text-xs text-ink-500 before:h-px before:flex-1 before:bg-ink-800 after:h-px after:flex-1 after:bg-ink-800">
         {t("cmdline.orFill")}
@@ -236,9 +242,14 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
           <input className={input} placeholder={protocol === "ssh" ? t("quick.user") : t("quick.userOptional")}
             value={user} required={protocol === "ssh"} onChange={(e) => setUser(e.target.value)} />
           {protocol === "ssh" && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={useKey} onChange={(e) => setUseKey(e.target.checked)} />
-              {t("quick.useKey")}
+            <label className="flex items-center gap-3 text-sm">
+              <span className="shrink-0 text-[13px] font-medium text-ink-300">{t("access.quickAuth")}</span>
+              <select className={`${field} w-full`} value={authMode} data-testid="quick-auth"
+                onChange={(e) => setAuthMode(e.target.value as typeof authMode)}>
+                <option value="password">{t("access.passwordLabel")}</option>
+                <option value="key">{t("editor.authKeyFile")}</option>
+                <option value="agent">{t("access.authAgent")}</option>
+              </select>
             </label>
           )}
           {protocol === "ssh" && useKey ? (
@@ -248,7 +259,7 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
               <input className={input} type="password" placeholder={t("quick.passphrase")}
                 value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
             </>
-          ) : (
+          ) : !useAgent && (
             <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)}
               placeholder={protocol === "ssh" ? t("quick.password") : t("quick.passwordOptional")} />
           )}
@@ -316,7 +327,7 @@ export function ConnectForm({ nodes, onConnect, onConnectProfile, onSettings, on
           <RefreshCw size={12} className="mt-0.5 shrink-0" aria-hidden />
           <span>
             {t("cmdline.equivalent")} <code className="break-all font-mono text-ink-300">{formCommand}</code>
-            {protocol === "ssh" && !useKey ? ` · ${t("cmdline.noPasswordInCommand")}` : ""}
+            {protocol === "ssh" && authMode === "password" ? ` · ${t("cmdline.noPasswordInCommand")}` : ""}
           </span>
         </p>
       )}

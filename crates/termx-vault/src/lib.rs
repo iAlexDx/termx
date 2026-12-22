@@ -54,6 +54,8 @@ pub enum VaultError {
     EmptyPassword,
     #[error("credencial no encontrada: {0}")]
     NoSuchCredential(String),
+    #[error("la credencial no es una llave")]
+    NotAKey,
     #[error("parámetros de derivación inválidos: {0}")]
     Kdf(String),
     #[error("error de E/S: {0}")]
@@ -106,6 +108,9 @@ pub enum Secret {
     PrivateKey {
         pem: Zeroizing<String>,
         passphrase: Option<Zeroizing<String>>,
+        /// Certificado OpenSSH de esta llave (público).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate: Option<String>,
     },
 }
 
@@ -129,7 +134,16 @@ impl Secret {
         Secret::PrivateKey {
             pem: Zeroizing::new(pem.into()),
             passphrase: passphrase.filter(|p| !p.is_empty()).map(Zeroizing::new),
+            certificate: None,
         }
+    }
+
+    /// Añade el certificado a una llave; en una contraseña no hace nada.
+    pub fn with_certificate(mut self, value: Option<String>) -> Self {
+        if let Secret::PrivateKey { certificate, .. } = &mut self {
+            *certificate = value;
+        }
+        self
     }
 
     pub fn kind(&self) -> SecretKind {
@@ -171,6 +185,9 @@ pub struct CredentialMeta {
     pub username: Option<String>,
     pub note: Option<String>,
     pub kind: SecretKind,
+    /// La llave tiene un certificado guardado.
+    #[serde(default)]
+    pub certificate: bool,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -183,6 +200,13 @@ impl From<&Credential> for CredentialMeta {
             username: c.username.clone(),
             note: c.note.clone(),
             kind: c.secret.kind(),
+            certificate: matches!(
+                &c.secret,
+                Secret::PrivateKey {
+                    certificate: Some(_),
+                    ..
+                }
+            ),
             created_at: c.created_at,
             updated_at: c.updated_at,
         }
@@ -390,6 +414,20 @@ impl Vault {
             .ok_or_else(|| VaultError::NoSuchCredential(id.into()))?;
         c.label = label;
         c.username = username;
+        c.updated_at = now();
+        self.save()
+    }
+
+    /// Pone o quita el certificado de una llave (caducan: se renuevan sin tocar la llave).
+    pub fn set_certificate(&mut self, id: &str, value: Option<String>) -> Result<()> {
+        let c = self
+            .credentials
+            .get_mut(id)
+            .ok_or_else(|| VaultError::NoSuchCredential(id.into()))?;
+        match &mut c.secret {
+            Secret::PrivateKey { certificate, .. } => *certificate = value,
+            Secret::Password { .. } => return Err(VaultError::NotAKey),
+        }
         c.updated_at = now();
         self.save()
     }

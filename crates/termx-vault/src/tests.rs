@@ -221,3 +221,53 @@ fn exportacion_portable_fusiona_sin_borrar() {
     let raw = std::fs::read(&path_b).unwrap();
     assert!(matches!(export_header(&raw), Err(VaultError::NotAnExport)));
 }
+
+#[test]
+fn certificate_is_replaced_without_touching_the_key() {
+    let path = temp_path();
+    let mut v = Vault::create(&path, "maestra", KdfParams::fast_insecure()).unwrap();
+    let password = v.insert(pw("core", "x")).unwrap();
+    let key = v
+        .insert(CredentialInput {
+            label: "llave".into(),
+            username: None,
+            note: None,
+            secret: Secret::private_key("PEM", None),
+        })
+        .unwrap();
+    assert!(!v.list().iter().any(|c| c.certificate));
+
+    v.set_certificate(&key, Some("ssh-ed25519-cert AAAA".into()))
+        .unwrap();
+    assert!(matches!(
+        v.set_certificate(&password, Some("x".into())),
+        Err(VaultError::NotAKey)
+    ));
+    drop(v);
+
+    let mut v = Vault::open(&path, "maestra").unwrap();
+    match &v.get(&key).unwrap().secret {
+        Secret::PrivateKey {
+            pem, certificate, ..
+        } => {
+            assert_eq!(pem.as_str(), "PEM");
+            assert_eq!(certificate.as_deref(), Some("ssh-ed25519-cert AAAA"));
+        }
+        other => panic!("{other:?}"),
+    }
+    v.set_certificate(&key, None).unwrap();
+    assert!(!v.list().iter().any(|c| c.certificate));
+}
+
+#[test]
+fn keys_saved_before_certificates_still_load() {
+    let old = r#"{"kind":"private_key","pem":"PEM","passphrase":null}"#;
+    let secret: Secret = serde_json::from_str(old).unwrap();
+    assert!(matches!(
+        secret,
+        Secret::PrivateKey {
+            certificate: None,
+            ..
+        }
+    ));
+}

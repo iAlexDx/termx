@@ -6,7 +6,18 @@ export type NodeKind = "folder" | "session";
 export type AuthSetting =
   | { kind: "prompt" }
   | { kind: "vault"; credentialId: string }
-  | { kind: "keyFile"; path: string; passphraseCredentialId: string | null };
+  | { kind: "keyFile"; path: string; passphraseCredentialId: string | null; certificatePath?: string }
+  /** Agente SSH del sistema. Sin `fingerprint`, se prueban todas sus llaves. */
+  | { kind: "agent"; socket?: string; fingerprint?: string };
+
+/** Proxy de salida; `none` corta la herencia de la carpeta. */
+export interface ProxySetting {
+  kind: "none" | "http" | "socks5";
+  host: string;
+  port: number;
+  /** Usuario y contraseña del proxy (credencial de la bóveda). */
+  credentialId?: string;
+}
 
 export interface DeviceHint {
   vendor: string;
@@ -69,6 +80,7 @@ export interface Settings {
   color?: string;
   /** Sesión guardada que hace de bastión; "" = conexión directa (corta la herencia). */
   jump?: string;
+  proxy?: ProxySetting;
   /** [] = ninguno (corta la herencia). */
   tunnels?: TunnelSpec[];
   serial?: SerialSettings;
@@ -98,6 +110,7 @@ export interface Resolved {
   autoReconnect: boolean;
   color: string | null;
   jump: string | null;
+  proxy: ProxySetting | null;
   tunnels: TunnelSpec[];
   serial: SerialSettings | null;
 }

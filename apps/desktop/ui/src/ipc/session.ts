@@ -5,7 +5,8 @@ export type SessionId = number;
 
 export type Auth =
   | { kind: "password"; password: string }
-  | { kind: "key"; path: string; passphrase?: string };
+  | { kind: "key"; path: string; passphrase?: string }
+  | { kind: "agent" };
 
 import type { Protocol, SerialSettings } from "./profiles";
 import type { TunnelInfo } from "./tunnels";

@@ -67,6 +67,7 @@ impl From<termx_profiles::ProfileError> for CmdError {
             E::JumpNotSsh(_) => "jumpNotSsh",
             E::JumpTooDeep => "jumpTooDeep",
             E::InvalidTunnel(_) => "invalidTunnel",
+            E::InvalidProxy => "invalidProxy",
             E::ParentNotFolder | E::Cycle | E::EmptyName => "invalid",
             _ => "profiles",
         };
@@ -76,6 +77,7 @@ impl From<termx_profiles::ProfileError> for CmdError {
 
 impl From<termx_ssh::SshError> for CmdError {
     fn from(e: termx_ssh::SshError) -> Self {
+        use termx_ssh::SecurityKeyError as K;
         use termx_ssh::SshError as E;
         // El código sale del error de fondo; el salto, del primer envoltorio.
         let code = match e.root() {
@@ -83,6 +85,24 @@ impl From<termx_ssh::SshError> for CmdError {
             E::HostKeyRejected(_) | E::HostKeyMismatch(_) => "hostKeyRejected",
             E::Key(_) => "badKey",
             E::Forward(_) => "tunnel",
+            E::AuthCancelled => "authCancelled",
+            E::MoreAuthRequired(_) => "moreAuth",
+            E::AgentUnavailable(_) => "agentUnavailable",
+            E::AgentEmpty => "agentEmpty",
+            E::AgentTooManyKeys(_) => "agentTooManyKeys",
+            E::BadCertificate(_) => "badCertificate",
+            E::CertificateExpired => "certificateExpired",
+            E::SecurityKey(k) => match k {
+                K::NoDevice => "skNoDevice",
+                K::WrongDevice => "skWrongDevice",
+                K::Timeout => "skTimeout",
+                K::PinRequired | K::PinInvalid => "skPin",
+                K::PinBlocked => "skPinBlocked",
+                K::Cancelled => "authCancelled",
+                K::Other(_) => "securityKey",
+            },
+            E::Proxy(termx_ssh::ProxyError::Auth(_)) => "proxyAuth",
+            E::Proxy(_) => "proxy",
             _ => "ssh",
         };
         let hop = match &e {

@@ -172,3 +172,19 @@ que los campos se llenan y que editar el puerto reescribe el comando, conecta co
 la contraseña), cambia a "Línea de comando" (recientes, error de puerto, Telnet), cambia a
 "Terminal local" (bash real; `ssh …` escrito ahí abre su propia pestaña de TermX) y termina en
 inglés. Deja el modo por defecto ("Formulario + comando") para las demás pruebas.
+
+`access.mjs` recorre los métodos de acceso. Arranca sus propios simuladores (puertos 2270-2272)
+y mete una llave de prueba en el agente que ve la app, así que conviene un `ssh-agent` aparte.
+La UI tiene que ir compilada: con `pnpm dev`, React monta cada terminal dos veces y el código
+se pediría dos veces.
+
+```bash
+eval "$(ssh-agent)"                                   # antes de tauri-driver: la app lo hereda
+(cd apps/desktop && VITE_TERMX_E2E=1 pnpm build && pnpm exec vite preview --port 5173) &
+DISPLAY=:99 TERMX_DATA_DIR=/tmp/termx-e2e-data tauri-driver --port 4444 &
+node apps/desktop/e2e/access.mjs
+```
+
+Entra con contraseña de la bóveda y código por un SOCKS5 con usuario (cancelando una vez), entra
+con el agente desde una sesión guardada y desde la conexión rápida, y enseña en inglés el PIN y
+el aviso de tocar la llave (con eventos simulados: no hay llave física).

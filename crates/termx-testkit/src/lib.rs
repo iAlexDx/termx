@@ -7,10 +7,13 @@
 //! * **Serie** (`serve_console`): la CLI sobre cualquier flujo de bytes (un PTY en
 //!   las pruebas, como si fuera un cable de consola).
 //!
-//! Acepta cualquier usuario y contraseña. Solo escucha en loopback y solo abre
+//! * **Proxy** (`proxy::spawn`): HTTP `CONNECT` y SOCKS5, con o sin contraseña.
+//!
+//! Acepta cualquier usuario y contraseña, salvo que se pida otra cosa con [`SimAuth`]. Solo escucha en loopback y solo abre
 //! conexiones hacia loopback.
 
 pub mod llm;
+pub mod proxy;
 mod sftp;
 
 use std::collections::HashMap;
@@ -19,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use russh::server::{Auth, Msg, Server as _, Session};
-use russh::{Channel, ChannelId, SshId};
+use russh::{Channel, ChannelId, MethodKind, SshId};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -371,9 +374,25 @@ fn interface_table(p: Persona, cmd: &str) -> Option<String> {
 
 // ─────────────────────────────── SSH ───────────────────────────────
 
+/// Código de doble factor que espera el simulador.
+pub const SIM_CODE: &str = "123456";
+
+/// Cómo autentica el simulador.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SimAuth {
+    /// Cualquier contraseña o llave.
+    #[default]
+    Any,
+    /// Como PAM con doble factor: solo `keyboard-interactive`, contraseña y luego código.
+    PasswordThenCode { password: String },
+    /// Cualquier llave y después el código (`AuthenticationMethods publickey,keyboard-interactive`).
+    KeyThenCode,
+}
+
 /// Opciones del simulador SSH.
 #[derive(Clone)]
 pub struct SimOptions {
+    pub auth: SimAuth,
     pub persona: Persona,
     pub host_key: russh::keys::PrivateKey,
     /// Si se da, el subsistema SFTP sirve esta carpeta como `/`.
@@ -386,12 +405,14 @@ impl SimOptions {
             persona,
             host_key: random_host_key()?,
             sftp_root: None,
+            auth: SimAuth::default(),
         })
     }
 }
 
 #[derive(Clone)]
 struct Server {
+    auth: SimAuth,
     persona: Persona,
     sftp_root: Option<PathBuf>,
 }
@@ -400,6 +421,9 @@ impl russh::server::Server for Server {
     type Handler = Handler;
     fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Handler {
         Handler {
+            auth: self.auth.clone(),
+            first_factor: false,
+            asked: Asked::Nothing,
             device: Device::new(self.persona),
             sftp_root: self.sftp_root.clone(),
             pending: HashMap::new(),
@@ -409,7 +433,19 @@ impl russh::server::Server for Server {
     }
 }
 
+/// Última pregunta enviada por `keyboard-interactive`.
+#[derive(PartialEq)]
+enum Asked {
+    Nothing,
+    Password,
+    Code,
+}
+
 pub struct Handler {
+    auth: SimAuth,
+    /// La llave ya se aceptó: falta el código.
+    first_factor: bool,
+    asked: Asked,
     device: Device,
     sftp_root: Option<PathBuf>,
     /// Canales abiertos aún sin uso: pasan a SFTP o se sueltan al pedir el shell.
@@ -438,7 +474,46 @@ impl russh::server::Handler for Handler {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, _user: &str, _password: &str) -> Result<Auth, Self::Error> {
-        Ok(Auth::Accept)
+        Ok(match self.auth {
+            SimAuth::Any => Auth::Accept,
+            _ => Auth::reject(),
+        })
+    }
+
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        _user: &str,
+        _submethods: &str,
+        response: Option<russh::server::Response<'a>>,
+    ) -> Result<Auth, Self::Error> {
+        let ask = |prompt: &'static str| Auth::Partial {
+            name: "".into(),
+            instructions: "".into(),
+            prompts: vec![(prompt.into(), false)].into(),
+        };
+        let answer = response
+            .and_then(|mut r| r.next())
+            .map(|b| String::from_utf8_lossy(&b).into_owned());
+        let asked = std::mem::replace(&mut self.asked, Asked::Nothing);
+        Ok(match (&self.auth, asked, answer) {
+            (SimAuth::PasswordThenCode { password }, Asked::Password, Some(a)) => {
+                if a != *password {
+                    return Ok(Auth::reject());
+                }
+                self.asked = Asked::Code;
+                ask("Verification code: ")
+            }
+            (_, Asked::Code, Some(a)) if a == SIM_CODE => Auth::Accept,
+            (SimAuth::PasswordThenCode { .. }, Asked::Nothing, _) => {
+                self.asked = Asked::Password;
+                ask("Password: ")
+            }
+            (SimAuth::KeyThenCode, Asked::Nothing, _) if self.first_factor => {
+                self.asked = Asked::Code;
+                ask("Verification code: ")
+            }
+            _ => Auth::reject(),
+        })
     }
 
     async fn auth_publickey(
@@ -446,7 +521,17 @@ impl russh::server::Handler for Handler {
         _user: &str,
         _key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        Ok(Auth::Accept)
+        Ok(match self.auth {
+            SimAuth::Any => Auth::Accept,
+            SimAuth::PasswordThenCode { .. } => Auth::reject(),
+            SimAuth::KeyThenCode => {
+                self.first_factor = true;
+                Auth::Reject {
+                    proceed_with_methods: Some((&[MethodKind::KeyboardInteractive][..]).into()),
+                    partial_success: true,
+                }
+            }
+        })
     }
 
     async fn channel_open_session(
@@ -644,6 +729,7 @@ pub async fn spawn_with_key(
             persona,
             host_key,
             sftp_root: None,
+            auth: SimAuth::default(),
         },
         port,
     )
@@ -652,7 +738,13 @@ pub async fn spawn_with_key(
 
 /// Simulador SSH con todas las opciones.
 pub async fn spawn_with(opts: SimOptions, port: u16) -> anyhow::Result<u16> {
+    let methods: &[MethodKind] = match opts.auth {
+        SimAuth::Any => &[MethodKind::Password, MethodKind::PublicKey],
+        SimAuth::PasswordThenCode { .. } => &[MethodKind::KeyboardInteractive],
+        SimAuth::KeyThenCode => &[MethodKind::PublicKey],
+    };
     let config = Arc::new(russh::server::Config {
+        methods: methods.into(),
         server_id: SshId::Standard(opts.persona.banner().into()),
         keys: vec![opts.host_key],
         auth_rejection_time: std::time::Duration::from_millis(0),
@@ -662,6 +754,7 @@ pub async fn spawn_with(opts: SimOptions, port: u16) -> anyhow::Result<u16> {
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listener.local_addr()?.port();
     let mut server = Server {
+        auth: opts.auth,
         persona: opts.persona,
         sftp_root: opts.sftp_root,
     };

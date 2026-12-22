@@ -132,7 +132,11 @@ async fn open(
                 Transport::TelnetViaJump => Some(ssh(sim::spawn(Persona::Linux, 0).await.unwrap())),
                 _ => None,
             };
-            Target::Telnet { cfg, via }
+            Target::Telnet {
+                cfg,
+                via,
+                proxy: None,
+            }
         }
         #[cfg(target_os = "linux")]
         Transport::Serial => Target::Serial(termx_serial::SerialConfig::new(
@@ -251,10 +255,17 @@ async fn telnet_negotiates_window_term_and_autologin() {
         rows: 40,
         ..Default::default()
     };
-    let session =
-        termx_session::open_target(Target::Telnet { cfg, via: None }, opts, ChannelSink(tx))
-            .await
-            .unwrap();
+    let session = termx_session::open_target(
+        Target::Telnet {
+            cfg,
+            via: None,
+            proxy: None,
+        },
+        opts,
+        ChannelSink(tx),
+    )
+    .await
+    .unwrap();
     assert_eq!(session.info.protocol, "telnet");
     assert!(session.ssh().is_none(), "Telnet no ofrece SFTP ni túneles");
     let mut screen = String::new();

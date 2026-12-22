@@ -2,7 +2,9 @@
 //!
 //! Capa de transporte SSH de TermX. Responsabilidades:
 //!
-//! * Conectar y autenticar (password o llave Ed25519/RSA/ECDSA) con `russh`.
+//! * Conectar con `russh`, directo o por un proxy HTTP/SOCKS5: ver [`proxy`].
+//! * Autenticar con contraseña, llave, certificado, agente o llave física, y con el código
+//!   de doble factor si el servidor lo pide: ver [`auth`].
 //! * Capturar el banner `SSH-2.0-...` del servidor (Capa 1 del fingerprinting).
 //! * Abrir un canal con PTY + shell y exponerlo como dos extremos desacoplados:
 //!   - `PtySession::events`: flujo de salida (`mpsc`, acotado → backpressure natural).
@@ -17,8 +19,10 @@
 //! Nada aquí bloquea: cada sesión vive en tareas Tokio propias y la UI solo
 //! recibe mensajes.
 
+pub mod auth;
 pub mod forward;
 pub mod known_hosts;
+pub mod proxy;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,10 +31,16 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use russh::client::{self, Handle, Msg};
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, decode_secret_key, load_secret_key};
+use russh::keys::{HashAlg, PublicKey, decode_secret_key};
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect, Preferred, cipher, kex};
 use tokio::sync::mpsc;
 
+pub use auth::{
+    AgentKey, AuthField, AuthHooks, AuthInteraction, AuthQuestion, CertificateInfo, QuestionKind,
+    SecurityKey, SecurityKeyError, SecurityKeyRequest, SecurityKeySignature, agent_keys,
+    inspect_certificate,
+};
+pub use proxy::{ProxyAuth, ProxyConfig, ProxyError, ProxyKind};
 pub use termx_core::TermEvent as PtyEvent;
 
 /// Errores de la capa SSH.
@@ -42,6 +52,24 @@ pub enum SshError {
     Key(#[from] russh::keys::Error),
     #[error("autenticación rechazada por el servidor")]
     AuthRejected,
+    #[error("autenticación cancelada")]
+    AuthCancelled,
+    #[error("el servidor pide además otro método: {0}")]
+    MoreAuthRequired(String),
+    #[error("no se pudo usar el agente SSH: {0}")]
+    AgentUnavailable(String),
+    #[error("el agente SSH no tiene la llave")]
+    AgentEmpty,
+    #[error("el servidor cortó tras probar {0} llaves del agente")]
+    AgentTooManyKeys(usize),
+    #[error("certificado inválido: {0}")]
+    BadCertificate(String),
+    #[error("el certificado caducó")]
+    CertificateExpired,
+    #[error(transparent)]
+    SecurityKey(SecurityKeyError),
+    #[error(transparent)]
+    Proxy(#[from] ProxyError),
     #[error("la llave del host no coincide con la esperada ({0})")]
     HostKeyMismatch(String),
     #[error("llave del host rechazada ({0})")]
@@ -71,6 +99,12 @@ impl SshError {
 
 pub type Result<T> = std::result::Result<T, SshError>;
 
+impl From<russh::SendError> for SshError {
+    fn from(_: russh::SendError) -> Self {
+        russh::Error::SendError.into()
+    }
+}
+
 /// Método de autenticación. En la app real las credenciales salen de la bóveda cifrada
 /// (`termx-vault`) y nunca se guardan en texto plano en el perfil de sesión.
 #[derive(Clone)]
@@ -79,11 +113,22 @@ pub enum SshAuth {
     PrivateKey {
         path: PathBuf,
         passphrase: Option<String>,
+        /// Certificado OpenSSH. `None` = se usa `<path>-cert.pub` si existe.
+        certificate: Option<PathBuf>,
     },
     /// Llave en memoria (formato OpenSSH o PEM), p. ej. descifrada de la bóveda.
     PrivateKeyPem {
         pem: String,
         passphrase: Option<String>,
+        /// Contenido del certificado OpenSSH.
+        certificate: Option<String>,
+    },
+    /// Llaves del agente SSH del sistema (ssh-agent, Pageant, 1Password…).
+    Agent {
+        /// Otro agente que no sea el predeterminado: ruta del socket o de la tubería.
+        socket: Option<String>,
+        /// `SHA256:…` de la única llave a usar. `None` = probarlas todas.
+        fingerprint: Option<String>,
     },
 }
 
@@ -93,6 +138,9 @@ impl std::fmt::Debug for SshAuth {
             SshAuth::Password(_) => f.write_str("Password(***)"),
             SshAuth::PrivateKey { path, .. } => write!(f, "PrivateKey({})", path.display()),
             SshAuth::PrivateKeyPem { .. } => f.write_str("PrivateKeyPem(***)"),
+            SshAuth::Agent { fingerprint, .. } => {
+                write!(f, "Agent({})", fingerprint.as_deref().unwrap_or("*"))
+            }
         }
     }
 }
@@ -143,6 +191,11 @@ pub struct SshConfig {
     /// usa su propia autenticación y su propia política de llave de host. El campo
     /// `jump` de cada salto se ignora.
     pub jump: Vec<SshConfig>,
+    /// Proxy por el que sale la conexión TCP. Tras un bastión no se usa: ahí cuenta el del
+    /// primer salto.
+    pub proxy: Option<ProxyConfig>,
+    /// Preguntas al usuario y llave física.
+    pub hooks: AuthHooks,
 }
 
 impl SshConfig {
@@ -164,6 +217,8 @@ impl SshConfig {
             keepalive: Some(Duration::from_secs(30)),
             term: "xterm-256color".into(),
             jump: Vec::new(),
+            proxy: None,
+            hooks: AuthHooks::default(),
         }
     }
 }
@@ -268,18 +323,6 @@ impl client::Handler for ClientHandler {
     }
 }
 
-async fn auth_with_key(
-    handle: &mut Handle<ClientHandler>,
-    user: &str,
-    key: russh::keys::PrivateKey,
-) -> Result<client::AuthResult> {
-    // RSA: negociar rsa-sha2-256/512 si el servidor lo anuncia (ssh-rsa/SHA-1 solo como último recurso).
-    let hash = handle.best_supported_rsa_hash().await?.flatten();
-    Ok(handle
-        .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-        .await?)
-}
-
 /// Conexión SSH autenticada. Puede multiplexar varios canales (PTY, SFTP, túneles).
 /// Si se llegó por bastiones, mantiene vivas sus conexiones mientras viva esta.
 pub struct SshConnection {
@@ -339,7 +382,13 @@ async fn connect_hop(
     };
 
     let mut handle = match via {
-        None => client::connect(config, (cfg.host.as_str(), cfg.port), handler).await?,
+        None => match &cfg.proxy {
+            None => client::connect(config, (cfg.host.as_str(), cfg.port), handler).await?,
+            Some(p) => {
+                let stream = proxy::connect(p, &cfg.host, cfg.port).await?;
+                client::connect_stream(config, stream, handler).await?
+            }
+        },
         Some(bastion) => {
             // Canal direct-tcpip en el bastión → el SSH del siguiente salto viaja dentro.
             let channel = bastion
@@ -349,20 +398,7 @@ async fn connect_hop(
         }
     };
 
-    let auth = match &cfg.auth {
-        SshAuth::Password(pw) => handle.authenticate_password(&cfg.user, pw).await?,
-        SshAuth::PrivateKey { path, passphrase } => {
-            let key = load_secret_key(path, passphrase.as_deref())?;
-            auth_with_key(&mut handle, &cfg.user, key).await?
-        }
-        SshAuth::PrivateKeyPem { pem, passphrase } => {
-            let key = decode_secret_key(pem, passphrase.as_deref())?;
-            auth_with_key(&mut handle, &cfg.user, key).await?
-        }
-    };
-    if !auth.success() {
-        return Err(SshError::AuthRejected);
-    }
+    auth::authenticate(&mut handle, cfg).await?;
     Ok(Hop {
         handle,
         banner: banner.get().cloned().unwrap_or_default(),

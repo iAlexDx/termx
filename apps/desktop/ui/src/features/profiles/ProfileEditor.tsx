@@ -3,10 +3,12 @@ import { Label, Modal, btn, btnPrimary, field, input } from "../../components/ui
 import { asCmdError } from "../../ipc/error";
 import {
   DEFAULT_SERIAL, profileAdd, profileUpdate,
-  type AuthSetting, type ProfileNode, type Protocol, type SerialSettings, type Settings, type TunnelSpec,
+  type AuthSetting, type ProfileNode, type Protocol, type ProxySetting, type SerialSettings, type Settings, type TunnelSpec,
 } from "../../ipc/profiles";
 import { tunnelText } from "../../ipc/tunnels";
 import { hasCap } from "../../ipc/edition";
+import { AgentFields } from "../auth/AgentFields";
+import { ProxyFields, proxyText } from "../auth/ProxyFields";
 import { SerialFields } from "../serial/SerialFields";
 import { EMPTY_TUNNEL, TunnelRow } from "../tunnels/TunnelRow";
 import { vaultList, vaultStatus, type CredentialMeta } from "../../ipc/vault";
@@ -23,7 +25,7 @@ type Tri = "" | "yes" | "no";
 type TunnelMode = "" | "own" | "none";
 /** "" = heredar · "__direct" = conexión directa · id = bastión. */
 const DIRECT = "__direct";
-type AuthMode = "" | "prompt" | "vault" | "keyFile";
+type AuthMode = "" | "prompt" | "vault" | "keyFile" | "agent";
 
 const toTri = (b: boolean | undefined): Tri => (b === undefined ? "" : b ? "yes" : "no");
 const fromTri = (t: Tri) => (t === "" ? undefined : t === "yes");
@@ -53,6 +55,12 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
   const [credentialId, setCredentialId] = useState(s.auth?.kind === "vault" ? s.auth.credentialId : "");
   const [keyPath, setKeyPath] = useState(s.auth?.kind === "keyFile" ? s.auth.path : "~/.ssh/id_ed25519");
   const [passCred, setPassCred] = useState(s.auth?.kind === "keyFile" ? s.auth.passphraseCredentialId ?? "" : "");
+  const [certPath, setCertPath] = useState(s.auth?.kind === "keyFile" ? s.auth.certificatePath ?? "" : "");
+  const [agent, setAgent] = useState({
+    fingerprint: s.auth?.kind === "agent" ? s.auth.fingerprint ?? "" : "",
+    socket: s.auth?.kind === "agent" ? s.auth.socket ?? "" : "",
+  });
+  const [proxy, setProxy] = useState<ProxySetting | undefined>(s.proxy);
   const [legacy, setLegacy] = useState<Tri>(toTri(s.legacyAlgorithms));
   const [vendor, setVendor] = useState(s.device?.vendor ?? "");
   const [force, setForce] = useState(s.device?.force ?? false);
@@ -86,7 +94,8 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
   const triLabel = (b: boolean) => (b ? t("common.yes") : t("common.no")).toLowerCase();
   const credLabel = (id: string) => creds?.find((c) => c.id === id)?.label ?? t("editor.vaultCredential");
   const authLabel = (a: AuthSetting) =>
-    a.kind === "prompt" ? t("editor.authPromptShort") : a.kind === "vault" ? credLabel(a.credentialId) : t("editor.authKey", { path: a.path });
+    a.kind === "prompt" ? t("editor.authPromptShort") : a.kind === "vault" ? credLabel(a.credentialId)
+      : a.kind === "agent" ? t("access.authAgent") : t("editor.authKey", { path: a.path });
 
   // Protocolo efectivo (propio o heredado) para decidir qué campos mostrar.
   const effProtocol: Protocol = protocol || (inherited(nodes, parent, "protocol")?.value as Protocol | undefined) || "ssh";
@@ -99,7 +108,8 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
     let auth: AuthSetting | undefined;
     if (authMode === "prompt") auth = { kind: "prompt" };
     if (authMode === "vault" && credentialId) auth = { kind: "vault", credentialId };
-    if (authMode === "keyFile") auth = { kind: "keyFile", path: keyPath, passphraseCredentialId: passCred || null };
+    if (authMode === "keyFile") auth = { kind: "keyFile", path: keyPath, passphraseCredentialId: passCred || null, certificatePath: opt(certPath) };
+    if (authMode === "agent") auth = { kind: "agent", fingerprint: opt(agent.fingerprint), socket: opt(agent.socket) };
     const v = VENDORS.find((x) => x.vendor === vendor);
     return {
       host: opt(host),
@@ -114,6 +124,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
       keepaliveSecs: keepalive ? Number(keepalive) : undefined,
       protocol: protocol || undefined,
       jump: jump === "" ? undefined : jump === DIRECT ? "" : jump,
+      proxy: isSerial ? undefined : proxy && proxy.kind !== "none" ? { ...proxy, host: proxy.host.trim() } : proxy,
       tunnels: tunnelMode === "" ? undefined : tunnelMode === "none" ? [] : tunnels,
       // En carpetas, los ajustes serie solo se guardan si la carpeta es de serie.
       serial: isSerial && (kind === "session" || protocol === "serial") ? serial : undefined,
@@ -197,6 +208,7 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
               <option value="prompt">{t("editor.authPrompt")}</option>
               <option value="vault">{t("editor.authVault")}</option>
               <option value="keyFile">{t("editor.authKeyFile")}</option>
+              {(effProtocol === "ssh" || authMode === "agent") && <option value="agent">{t("access.authAgent")}</option>}
             </select>
           </Label>
           <Label text={t("editor.legacy")}>{triSelect(legacy, setLegacy, inh("legacyAlgorithms", triLabel, triLabel(false)))}</Label>
@@ -228,8 +240,14 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
                 {(creds ?? []).filter((c) => c.kind === "password").map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </Label>
+            <div className="col-span-2">
+              <Label text={t("access.certPath")} hint={t("access.certPathHint")}>
+                <input className={input} value={certPath} onChange={(e) => setCertPath(e.target.value)} placeholder={`${keyPath}-cert.pub`} />
+              </Label>
+            </div>
           </div>
         )}
+        {authMode === "agent" && <AgentFields {...agent} onChange={setAgent} />}
 
         <div className="grid grid-cols-3 gap-3">
           <Label text={t("editor.vendor")}>
@@ -255,6 +273,11 @@ export function ProfileEditor({ request, nodes, onClose, onSaved }: Props) {
             <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
             {t("editor.force")}
           </label>
+        )}
+        {!isSerial && (
+          <ProxyFields value={proxy} onChange={setProxy} creds={creds}
+            inheritText={inh("proxy", (v) => proxyText(v, t("access.proxyNone")), t("access.proxyNone"))}
+            onUnlock={async () => { if (await dialogs.unlockVault(t("editor.unlockReason"))) await loadCreds(); }} />
         )}
         {effProtocol === "ssh" && hasCap("tunnels") && (
           <div className="space-y-2">

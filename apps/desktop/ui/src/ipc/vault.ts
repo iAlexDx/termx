@@ -13,13 +13,15 @@ export interface CredentialMeta {
   username: string | null;
   note: string | null;
   kind: "password" | "private_key";
+  /** La llave tiene un certificado OpenSSH guardado. */
+  certificate: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
 export type NewSecret =
   | { kind: "password"; password: string }
-  | { kind: "privateKey"; pem?: string; path?: string; passphrase?: string }
+  | { kind: "privateKey"; pem?: string; path?: string; passphrase?: string; certificate?: string }
   | { kind: "generateEd25519" };
 
 export interface SavedCredential {
@@ -38,6 +40,9 @@ export const vaultRename = (id: string, label: string, username: string | null) 
   invoke<void>("vault_rename", { id, label, username });
 export const vaultDelete = (id: string) => invoke<void>("vault_delete", { id });
 export const vaultPublicKey = (id: string) => invoke<string>("vault_public_key", { id });
+/** `null` = quitar el certificado. */
+export const vaultSetCertificate = (id: string, certificate: string | null) =>
+  invoke<void>("vault_set_certificate", { id, certificate });
 export const vaultChangeMaster = (current: string, next: string) =>
   invoke<void>("vault_change_master", { current, new: next });
 

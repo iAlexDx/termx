@@ -8,6 +8,7 @@ members = [
     "crates/termx-sftp",
     "crates/termx-fingerprint",
     "crates/termx-ssh",
+    "crates/termx-fido",
     "crates/termx-ai",
     "crates/termx-session",
     "crates/termx-testkit",
@@ -36,6 +37,7 @@ termx-local = { path = "crates/termx-local" }
 termx-sftp = { path = "crates/termx-sftp" }
 termx-fingerprint = { path = "crates/termx-fingerprint" }
 termx-ssh = { path = "crates/termx-ssh" }
+termx-fido = { path = "crates/termx-fido" }
 termx-ai = { path = "crates/termx-ai" }
 termx-session = { path = "crates/termx-session" }
 termx-testkit = { path = "crates/termx-testkit" }

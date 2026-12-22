@@ -55,6 +55,8 @@ pub enum ProfileError {
     JumpNotSsh(String),
     #[error("demasiados bastiones encadenados (máximo {MAX_JUMPS})")]
     JumpTooDeep,
+    #[error("al proxy le falta el host o el puerto")]
+    InvalidProxy,
     #[error("túnel inválido: {0}")]
     InvalidTunnel(String),
     #[error("archivo de perfiles ilegible: {0}")]
@@ -89,7 +91,56 @@ pub enum AuthSetting {
     KeyFile {
         path: String,
         passphrase_credential_id: Option<String>,
+        /// Certificado OpenSSH. `None` = `<path>-cert.pub`, si existe.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate_path: Option<String>,
     },
+    /// Agente SSH del sistema (ssh-agent, Pageant, 1Password…).
+    #[serde(rename_all = "camelCase")]
+    Agent {
+        /// Socket o tubería de otro agente. `None` = el del sistema.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        socket: Option<String>,
+        /// Huella de la única llave a usar. `None` = probarlas todas.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyKind {
+    /// Sin proxy (corta la herencia de la carpeta).
+    None,
+    Http,
+    Socks5,
+}
+
+/// Proxy por el que sale la conexión. El usuario y la contraseña, si los pide, son una
+/// credencial de la bóveda.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxySetting {
+    pub kind: ProxyKind,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<String>,
+}
+
+impl ProxySetting {
+    fn validate(&self) -> Result<()> {
+        if self.kind != ProxyKind::None
+            && (self.host.trim().is_empty()
+                || self.host.trim().contains(char::is_whitespace)
+                || self.port == 0)
+        {
+            return Err(ProfileError::InvalidProxy);
+        }
+        Ok(())
+    }
 }
 
 /// Protocolo de la sesión.
@@ -262,6 +313,8 @@ pub struct Settings {
     /// herencia de una carpeta que sí usa bastión).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jump: Option<NodeId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySetting>,
     /// Túneles que se abren al conectar. `Some(vec![])` = ninguno (corta la herencia).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tunnels: Option<Vec<TunnelSpec>>,
@@ -348,6 +401,8 @@ pub struct Resolved {
     /// Bastión directo (el siguiente salto hacia atrás); la cadena completa la da
     /// [`ProfileStore::resolve_jumps`].
     pub jump: Option<NodeId>,
+    /// `None` = conexión directa.
+    pub proxy: Option<ProxySetting>,
     pub tunnels: Vec<TunnelSpec>,
     pub serial: Option<SerialSettings>,
     /// Origen de cada campo (`host`, `port`, `username`…).
@@ -633,6 +688,7 @@ impl ProfileStore {
             auto_reconnect: pick!(auto_reconnect).unwrap_or(false),
             color: pick!(color),
             jump: pick!(jump).filter(|j| !j.is_empty() && *j != node.id),
+            proxy: pick!(proxy).filter(|p| p.kind != ProxyKind::None),
             tunnels: pick!(tunnels).unwrap_or_default(),
             serial: pick!(serial),
             sources,
@@ -648,6 +704,7 @@ impl ProfileStore {
             return Ok(Resolved {
                 host: host.unwrap_or_default(),
                 jump: None,
+                proxy: None,
                 tunnels: Vec::new(),
                 ..resolved
             });
@@ -682,6 +739,13 @@ impl ProfileStore {
             chain.push(r);
         }
         chain.reverse();
+        // "Salir por el proxy X y entrar por el bastión Y": si el primer salto no dice nada
+        // de proxies, usa el de la sesión.
+        if let Some(first) = chain.first_mut()
+            && first.sources.get("proxy") == Some(&Source::Default)
+        {
+            first.proxy = target.proxy;
+        }
         Ok(chain)
     }
 
@@ -754,6 +818,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 fn validate(settings: &Settings) -> Result<()> {
     for t in settings.tunnels.iter().flatten() {
         t.validate()?;
+    }
+    if let Some(p) = &settings.proxy {
+        p.validate()?;
     }
     Ok(())
 }
