@@ -1,14 +1,26 @@
-// Importar sesiones en lote desde una plantilla de Excel (.xlsx) o un .csv.
-// Rust solo lee el archivo y devuelve filas de texto; la UI valida, muestra la vista previa y
-// crea carpetas y sesiones con los comandos de perfiles de siempre.
-use calamine::{Reader, open_workbook_auto};
+//! Importar sesiones en lote: la plantilla de Excel (.xlsx) o un .csv, o los archivos de otros
+//! clientes (crate termx-import: OpenSSH, PuTTY, MobaXterm y SecureCRT). Rust solo lee; la UI
+//! valida, muestra la vista previa y crea todo con `profiles_import`.
+use std::path::Path;
 
-use super::error::CmdError;
+use calamine::{Reader, open_workbook_auto};
+use serde::Serialize;
+use termx_import::{Found, Import, ImportError};
+
+use super::{blocking, error::CmdError};
 
 /// Plantilla con la hoja "Sesiones", instrucciones y listas desplegables.
 const TEMPLATE: &[u8] = include_bytes!("../../resources/plantilla-sesiones-termx.xlsx");
 /// Límite de filas: una importación de más no es un uso razonable de la vista previa.
 const MAX_ROWS: usize = 5000;
+
+/// Lo leído: filas de una tabla (cabecera incluida) o sesiones de otro cliente.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReadResult {
+    Table { rows: Vec<Vec<String>> },
+    Client(Import),
+}
 
 /// Guarda la plantilla donde el usuario eligió.
 #[tauri::command]
@@ -17,12 +29,40 @@ pub fn sessions_template_save(dest: String) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// Lee las filas (cabecera incluida) de un .xlsx/.xls/.ods o de un .csv separado por `;` o `,`.
+/// Lee un archivo o carpeta. Hojas de cálculo y CSV, por extensión; lo demás, por contenido.
 #[tauri::command]
-pub async fn sessions_import_read(path: String) -> Result<Vec<Vec<String>>, CmdError> {
-    tauri::async_runtime::spawn_blocking(move || read_rows(&path))
-        .await
-        .map_err(|e| CmdError::new("importRead", e.to_string()))?
+pub async fn sessions_import_read(path: String) -> Result<ReadResult, CmdError> {
+    blocking(move || read_any(&path)).await?
+}
+
+/// Clientes con sesiones guardadas en este equipo.
+#[tauri::command]
+pub async fn sessions_import_detect() -> Result<Vec<Found>, CmdError> {
+    blocking(termx_import::detect).await
+}
+
+fn read_any(path: &str) -> Result<ReadResult, CmdError> {
+    let lower = path.to_lowercase();
+    let has = |exts: &[&str]| exts.iter().any(|e| lower.ends_with(e));
+    let is_table = has(&[".xlsx", ".xls", ".ods", ".csv"])
+        || (lower.ends_with(".txt") && !termx_import::recognizes(Path::new(path)));
+    if is_table {
+        return Ok(ReadResult::Table {
+            rows: read_rows(path)?,
+        });
+    }
+    Ok(ReadResult::Client(termx_import::read_found(path)?))
+}
+
+impl From<ImportError> for CmdError {
+    fn from(e: ImportError) -> Self {
+        let code = match e {
+            ImportError::Unknown => "importUnknown",
+            ImportError::Empty => "importEmpty",
+            _ => "importRead",
+        };
+        Self::new(code, e.to_string())
+    }
 }
 
 fn read_rows(path: &str) -> Result<Vec<Vec<String>>, CmdError> {

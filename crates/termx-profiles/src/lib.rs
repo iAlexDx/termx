@@ -365,6 +365,22 @@ pub struct SearchHit {
     pub score: i32,
 }
 
+/// Una sesión de una importación en lote ([`ProfileStore::import`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportItem {
+    pub name: String,
+    /// Carpetas bajo la base; las que faltan se crean.
+    pub folder: Vec<String>,
+    /// `settings.jump` puede ser ya el id de una sesión guardada.
+    pub settings: Settings,
+    pub notes: String,
+    /// Bastión que va en la misma importación (posición en la lista).
+    pub jump_item: Option<usize>,
+    /// Actualizar esta sesión en vez de crear otra.
+    pub update_id: Option<NodeId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProfileStore {
     version: u32,
@@ -457,6 +473,64 @@ impl ProfileStore {
             notes: String::new(),
         });
         Ok(id)
+    }
+
+    /// Crea o actualiza muchas sesiones bajo `base`, todas o ninguna. Devuelve cuántas
+    /// creó y cuántas actualizó (sin contar carpetas).
+    pub fn import(&mut self, base: Option<&str>, items: Vec<ImportItem>) -> Result<(usize, usize)> {
+        let mut next = self.clone();
+        let mut ids: Vec<NodeId> = Vec::with_capacity(items.len());
+        let (mut created, mut updated) = (0, 0);
+        for item in &items {
+            let settings = item.settings.clone();
+            let id = if let Some(id) = &item.update_id {
+                next.update(id, &item.name, settings, item.notes.clone())?;
+                updated += 1;
+                id.clone()
+            } else {
+                let parent = next.ensure_path(base, &item.folder)?;
+                let id = next.add(parent.as_deref(), NodeKind::Session, &item.name, settings)?;
+                let i = next.index(&id)?;
+                next.nodes[i].notes = item.notes.clone();
+                created += 1;
+                id
+            };
+            ids.push(id);
+        }
+        // Los saltos, al final: el bastión puede venir después en la lista.
+        for (item, id) in items.iter().zip(&ids) {
+            if let Some(j) = item.jump_item {
+                let jump = ids
+                    .get(j)
+                    .ok_or_else(|| ProfileError::JumpMissing(j.to_string()))?;
+                let i = next.index(id)?;
+                next.nodes[i].settings.jump = Some(jump.clone());
+            }
+        }
+        *self = next;
+        Ok((created, updated))
+    }
+
+    /// Carpeta `path` bajo `base` (sin distinguir mayúsculas), creando lo que falte.
+    fn ensure_path(&mut self, base: Option<&str>, path: &[String]) -> Result<Option<NodeId>> {
+        let mut parent = base.map(str::to_string);
+        for name in path {
+            let wanted = name.trim().to_lowercase();
+            let hit = self
+                .children(parent.as_deref())
+                .find(|n| n.kind == NodeKind::Folder && n.name.to_lowercase() == wanted)
+                .map(|n| n.id.clone());
+            parent = Some(match hit {
+                Some(id) => id,
+                None => self.add(
+                    parent.as_deref(),
+                    NodeKind::Folder,
+                    name,
+                    Settings::default(),
+                )?,
+            });
+        }
+        Ok(parent)
     }
 
     /// Cambia nombre, propiedades y notas.

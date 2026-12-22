@@ -13,6 +13,7 @@ members = [
     "crates/termx-testkit",
     "crates/termx-vault",
     "crates/termx-profiles",
+    "crates/termx-import",
     "crates/termx-highlight",
     "crates/termx-risk",
     "crates/termx-license",
@@ -41,6 +42,7 @@ termx-session = { path = "crates/termx-session" }
 termx-testkit = { path = "crates/termx-testkit" }
 termx-vault = { path = "crates/termx-vault" }
 termx-profiles = { path = "crates/termx-profiles" }
+termx-import = { path = "crates/termx-import" }
 termx-highlight = { path = "crates/termx-highlight" }
 termx-risk = { path = "crates/termx-risk" }
 termx-license = { path = "crates/termx-license" }

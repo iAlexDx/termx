@@ -1,0 +1,17 @@
+[package]
+name = "termx-import"
+description = "Lee sesiones guardadas de otros clientes: OpenSSH, PuTTY, MobaXterm y SecureCRT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+termx-profiles = { workspace = true }
+encoding_rs = "0.8"
+roxmltree = "0.21"
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

@@ -30,6 +30,7 @@ termx-session = { workspace = true }
 termx-ssh = { workspace = true }
 termx-vault = { workspace = true }
 termx-profiles = { workspace = true }
+termx-import = { workspace = true }
 termx-sftp = { workspace = true }
 termx-serial = { workspace = true }
 termx-local = { workspace = true }

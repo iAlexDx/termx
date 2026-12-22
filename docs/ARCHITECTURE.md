@@ -130,6 +130,7 @@ termx/
 │   ├── termx-core/               ✅ tipos comunes a los transportes (TermEvent, Protocol)
 │   ├── termx-session/            ✅ sesión SSH/Telnet/serie + actor de fingerprinting + salida agrupada + resaltado + log con marcas de tiempo + control de flujo + avisos de Multi-Exec
 │   ├── termx-profiles/           ✅ árbol con herencia (incl. protocolo, bastión, túneles, serie), Ctrl+K, snippets
+│   ├── termx-import/             ✅ sesiones de OpenSSH, PuTTY, MobaXterm y SecureCRT → ajustes de TermX, con bastiones y avisos
 │   ├── termx-ssh/                ✅ russh: auth, PTY, banner, legacy, known_hosts (TOFU), ProxyJump encadenado, túneles L/R/D (SOCKS5)
 │   ├── termx-sftp/               ✅ russh-sftp: listar, crear, renombrar, borrar recursivo, subir/bajar con avance y cancelación
 │   ├── termx-serial/             ✅ tokio-serial (sin libudev): lista de puertos, 8N1 configurable, control de flujo
