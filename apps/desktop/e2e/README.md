@@ -172,3 +172,12 @@ que los campos se llenan y que editar el puerto reescribe el comando, conecta co
 la contraseña), cambia a "Línea de comando" (recientes, error de puerto, Telnet), cambia a
 "Terminal local" (bash real; `ssh …` escrito ahí abre su propia pestaña de TermX) y termina en
 inglés. Deja el modo por defecto ("Formulario + comando") para las demás pruebas.
+
+`completion.mjs` recorre el autocompletado y arranca él mismo un Cisco (2270) y un Linux (2271)
+simulados: en el Cisco comprueba que se ofrece lo ya ejecutado, que no se guardan contraseñas ni
+comandos rechazados y que la UI **no pide ningún canal SFTP**; en el Linux, rutas y `.bash_history`;
+en la terminal local, que Tab sigue llegando a bash; y termina apagándolo en Ajustes.
+
+```bash
+SHELL=/bin/bash node apps/desktop/e2e/completion.mjs
+```

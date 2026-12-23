@@ -17,6 +17,10 @@ export interface UiSettings {
   pasteConfirm: boolean;
   /** Desde cuántas líneas se pide confirmación (también con más de PASTE_CONFIRM_CHARS caracteres). */
   pasteConfirmLines: number;
+  /** Sugerencias al escribir (historial de comandos). */
+  completion: boolean;
+  /** Rutas e historial de la shell, por SFTP y solo en servidores Linux (y rutas en la terminal local). */
+  completionPaths: boolean;
   /** Conexión: si la sesión no tiene nombre propio, se usa el hostname del prompt. */
   autoName: boolean;
   /** Apariencia */
@@ -39,6 +43,8 @@ export const UI_DEFAULTS: UiSettings = {
   rightClickPaste: true,
   pasteConfirm: true,
   pasteConfirmLines: 2,
+  completion: true,
+  completionPaths: true,
   autoName: true,
   showHost: false,
   showLegend: true,
@@ -73,7 +79,7 @@ export function sanitize(raw: Partial<UiSettings> | null): UiSettings {
   s.sidebarWidth = clamp(s.sidebarWidth, SIDEBAR.min, SIDEBAR.max, UI_DEFAULTS.sidebarWidth);
   s.dockHeight = clamp(s.dockHeight, DOCK.min, DOCK.max, UI_DEFAULTS.dockHeight);
   if (!CURSOR_STYLES.includes(s.cursorStyle)) s.cursorStyle = UI_DEFAULTS.cursorStyle;
-  for (const k of ["cursorBlink", "copyOnSelect", "rightClickPaste", "pasteConfirm", "autoName", "showHost", "showLegend", "sidebarOpen"] as const) {
+  for (const k of ["cursorBlink", "copyOnSelect", "rightClickPaste", "pasteConfirm", "completion", "completionPaths", "autoName", "showHost", "showLegend", "sidebarOpen"] as const) {
     if (typeof s[k] !== "boolean") s[k] = UI_DEFAULTS[k];
   }
   return s;
