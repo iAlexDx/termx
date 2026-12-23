@@ -86,6 +86,8 @@ const KNOWN: Record<string, MessageKey> = {
   proxy: "access.errProxy",
   proxyAuth: "access.errProxyAuth",
   invalidProxy: "access.errProxyInvalid",
+  importUnknown: "errors.importUnknown",
+  importEmpty: "errors.importEmpty",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */

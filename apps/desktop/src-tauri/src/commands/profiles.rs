@@ -1,7 +1,7 @@
 //! Árbol de sesiones guardadas. Cada cambio se guarda en disco al momento.
 
 use tauri::State;
-use termx_profiles::{Node, NodeKind, ProfileStore, Resolved, SearchHit, Settings};
+use termx_profiles::{ImportItem, Node, NodeKind, ProfileStore, Resolved, SearchHit, Settings};
 
 use super::{blocking, error::CmdError};
 use crate::state::AppState;
@@ -51,6 +51,16 @@ pub async fn profile_add(
         Ok(s.add(parent.as_deref(), kind, &name, settings)?)
     })
     .await
+}
+
+/// Importación en lote: todo o nada y un solo guardado. Devuelve (creadas, actualizadas).
+#[tauri::command]
+pub async fn profiles_import(
+    state: State<'_, AppState>,
+    base: Option<String>,
+    items: Vec<ImportItem>,
+) -> Result<(usize, usize), CmdError> {
+    mutate(&state, |s| Ok(s.import(base.as_deref(), items)?)).await
 }
 
 #[tauri::command]

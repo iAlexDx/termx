@@ -25,6 +25,13 @@ export interface BatchRow {
   error?: string;
   /** Sesión que ya tiene ese equipo (status = exists). */
   existingId?: string;
+  /** Sesión de otro cliente: ajustes ya completos (si no, salen de `rowSettings`). */
+  settings?: Settings;
+  /** Bastión: posición en la lista de filas. */
+  jump?: number;
+  warnings?: { code: string; detail: string }[];
+  /** Bastión que el archivo menciona pero no guarda como sesión. */
+  gateway?: boolean;
 }
 
 export interface BatchContext {
@@ -134,6 +141,7 @@ export function parseBatch(rows: string[][], ctx: BatchContext): { rows: BatchRo
 
 /** Ajustes de la sesión a crear. Un nombre vacío = el host (TermX lo cambia por el del prompt). */
 export function rowSettings(row: BatchRow): Settings {
+  if (row.settings) return row.settings;
   const auth: AuthSetting | undefined = row.credentialId ? { kind: "vault", credentialId: row.credentialId } : undefined;
   if (row.protocol === "serial") {
     return {

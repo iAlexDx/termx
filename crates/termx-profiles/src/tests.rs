@@ -619,3 +619,50 @@ fn auth_json_is_stable_and_reads_older_files() {
     assert_eq!(json, r#"{"kind":"agent","fingerprint":"SHA256:abc"}"#);
     assert_eq!(serde_json::from_str::<AuthSetting>(&json).unwrap(), agent);
 }
+
+#[test]
+fn import_crea_carpetas_enlaza_bastiones_y_es_todo_o_nada() {
+    let (mut s, ids) = sample();
+    let host = |h: &str| Settings {
+        host: Some(h.into()),
+        ..Default::default()
+    };
+    let before = s.nodes().len();
+    let items = vec![
+        ImportItem {
+            name: "pe-01".into(),
+            folder: vec!["clientes".into(), "Nuevo".into()],
+            settings: host("10.0.0.1"),
+            notes: "rack 4".into(),
+            jump_item: Some(1),
+            ..Default::default()
+        },
+        ImportItem {
+            name: "puerta".into(),
+            folder: vec!["Clientes".into(), "NUEVO".into()],
+            settings: host("10.0.0.2"),
+            ..Default::default()
+        },
+        ImportItem {
+            name: "renombrada".into(),
+            settings: host("10.0.0.3"),
+            update_id: Some(ids[4].clone()),
+            ..Default::default()
+        },
+    ];
+    assert_eq!(s.import(None, items.clone()).unwrap(), (2, 1));
+    // Dos sesiones y una sola carpeta nueva: «clientes» ya existía.
+    assert_eq!(s.nodes().len(), before + 3);
+    let pe = s.nodes().iter().find(|n| n.name == "pe-01").unwrap();
+    assert_eq!(pe.notes, "rack 4");
+    let chain = s.resolve_jumps(&pe.id).unwrap();
+    assert_eq!(chain[0].path, ["Clientes", "Nuevo"]);
+    assert_eq!(chain[0].name, "puerta");
+    assert_eq!(s.get(&ids[4]).unwrap().name, "renombrada");
+
+    let mut bad = items;
+    bad[1].name = " ".into();
+    let snapshot = s.clone();
+    assert!(s.import(None, bad).is_err());
+    assert_eq!(s, snapshot);
+}
