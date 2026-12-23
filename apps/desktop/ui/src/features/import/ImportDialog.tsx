@@ -222,6 +222,8 @@ export function ImportDialog({ nodes, base, onClose, onDone }: Props) {
                       <td className="min-w-36 px-2 py-1 text-ink-100">
                         {r.name || <span className="text-ink-500">{t("import.autoName")}</span>}
                         {r.jump !== undefined && <span className="block text-ink-500">{t("import.via", { name: rows[r.jump].name })}</span>}
+                        {r.settings?.proxy && <span className="block text-ink-500">{t("import.byProxy", { proxy: `${r.settings.proxy.kind === "http" ? "HTTP" : "SOCKS5"} ${r.settings.proxy.host}:${r.settings.proxy.port}` })}</span>}
+                        {r.settings?.auth?.kind === "agent" && <span className="block text-ink-500">{t("import.byAgent")}</span>}
                       </td>
                       <td className="px-2 py-1 font-mono text-ink-200">{r.host}{r.port ? `:${r.port}` : ""}</td>
                       <td className="px-2 py-1 uppercase text-ink-400">{r.protocol}</td>

@@ -13,9 +13,10 @@
 //! mismo archivo o a un bastión nuevo ([`Imported::gateway`]).
 //!
 //! **Nunca se leen contraseñas**: ni las cifradas de MobaXterm o SecureCRT ni las llaves
-//! privadas. Lo que TermX no puede reproducir (proxy, certificados…) sale en
+//! privadas. Lo que TermX no puede reproducir (reenvío del agente, SOCKS4…) sale en
 //! [`Imported::warnings`] en vez de perderse en silencio.
 
+mod access;
 mod link;
 mod mobaxterm;
 mod putty;
@@ -143,7 +144,8 @@ pub fn read_path(path: &Path) -> Result<Import> {
         Some(Format::SecureCrtXml) => securecrt::parse_xml(&text)?.finish(Source::SecureCrt),
         Some(Format::SecureCrtIni) => {
             let mut out = Parsed::default();
-            securecrt::parse_ini(&file_stem(path), Vec::new(), &text, &mut out);
+            let firewalls = securecrt::firewalls_near(path);
+            securecrt::parse_ini(&file_stem(path), Vec::new(), &text, &firewalls, &mut out);
             out.finish(Source::SecureCrt)
         }
         None => Err(ImportError::Unknown),

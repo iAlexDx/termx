@@ -27,6 +27,20 @@ En Linux hacen falta las reglas udev de FIDO, que las distribuciones actuales ya
 El proxy se aplica al primer salto. Si el primer bastión no dice nada de proxies, usa el de la
 sesión; si dice «Sin proxy», va directo.
 
+## Al importar de otros clientes
+
+El importador rellena el proxy, el certificado y el agente:
+
+| Origen | Proxy | Certificado y agente |
+| --- | --- | --- |
+| OpenSSH | `ProxyCommand` con `nc`, `ncat`, `connect` o `corkscrew` | `CertificateFile`, `IdentityAgent` e `IdentityFile` que apunta a una `.pub` |
+| PuTTY | Tipos HTTP y SOCKS 5 | Certificado aparte, y llave `.pub` (se busca en el agente) |
+| MobaXterm | Tipos HTTP y SOCKS 5 | — |
+| SecureCRT | Los de «Firewall», tipos HTTP y SOCKS 5 | — |
+
+No se importan contraseñas: si el proxy pide usuario, hay que elegirle una credencial de la
+bóveda. SOCKS 4, el reenvío del agente y las tarjetas PKCS#11 salen como aviso.
+
 ## Qué está comprobado
 
 - Contra `sshd` y `ssh-agent` reales (`crates/termx-ssh/tests/openssh.rs`): certificados, agente

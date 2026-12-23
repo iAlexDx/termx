@@ -111,7 +111,7 @@ node apps/desktop/e2e/builtin-ai.mjs
 ```
 
 `import.mjs` importa sesiones de otros clientes (OpenSSH, PuTTY, MobaXterm y SecureCRT) y conecta
-con una a través de su bastión, los dos con una llave `.ppk`. Prepara ella misma los archivos en
+con una a través de su bastión, los dos con una llave `.ppk`, y con otra por un proxy HTTP. Prepara ella misma los archivos en
 `/tmp/termx-e2e-import-home`, que debe ser el `HOME` de la app (necesita `puttygen`):
 
 ```bash
