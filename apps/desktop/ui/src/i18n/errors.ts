@@ -70,6 +70,10 @@ const KNOWN: Record<string, MessageKey> = {
   localIo: "errors.localIo",
   importRead: "errors.importRead",
   importNoSheet: "errors.importNoSheet",
+  limitProfiles: "errors.limitProfiles",
+  limitSnippets: "errors.limitSnippets",
+  limitTunnels: "errors.limitTunnels",
+  aiNotInPlan: "errors.aiNotInPlan",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */
@@ -85,7 +89,7 @@ export function errorText(t: Translate, e: CmdError): string {
   // ssh, io, invalid…: el detalle técnico tal cual.
   const text = !key ? e.message
     : WITH_DETAIL.has(e.code) ? t("errors.detail", { message: t(key), detail: e.message })
-    : t(key);
+    : t(key, { limit: String(e.limit ?? "") });
   // Fallos en un bastión: se dice en cuál (el destino ni se llegó a tocar).
   return e.hop && e.code !== "jumpNeedsCredential" ? t("errors.viaHop", { hop: e.hop, message: text }) : text;
 }

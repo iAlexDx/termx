@@ -11,6 +11,9 @@ pub struct CmdError {
     /// Bastión en el que falló, si el error ocurrió en un salto (ProxyJump).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hop: Option<String>,
+    /// Tope alcanzado (errores `limit*`), para que la UI lo diga con su número.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
 }
 
 impl CmdError {
@@ -19,6 +22,14 @@ impl CmdError {
             code,
             message: message.into(),
             hop: None,
+            limit: None,
+        }
+    }
+    /// Tope de la edición o del nivel alcanzado: `limitProfiles`, `limitSnippets`, `limitTunnels`.
+    pub fn limit(code: &'static str, max: u32) -> Self {
+        Self {
+            limit: Some(max),
+            ..Self::new(code, format!("tope de {max} alcanzado sin licencia Pro"))
         }
     }
     pub fn with_hop(mut self, hop: impl Into<String>) -> Self {
@@ -93,7 +104,12 @@ impl From<termx_ssh::SshError> for CmdError {
             E::Jump { source, .. } => source.root().to_string(),
             other => other.to_string(),
         };
-        Self { code, message, hop }
+        Self {
+            code,
+            message,
+            hop,
+            limit: None,
+        }
     }
 }
 

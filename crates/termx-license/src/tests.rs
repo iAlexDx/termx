@@ -110,7 +110,7 @@ fn niveles_y_complementos() {
     let now = parse_date("2027-01-01").unwrap();
     let free = Gate::free();
     assert_eq!(free.tier(), Tier::Free);
-    assert!(free.features().is_empty());
+    assert_eq!(free.features(), vec![Feature::AiExplain]);
 
     let pro = Gate::new(
         Some(
@@ -146,6 +146,44 @@ fn niveles_y_complementos() {
     );
     assert!(addon.allows(Feature::Scripting));
     assert!(!addon.allows(Feature::MultiExec));
+}
+
+#[test]
+fn topes_por_nivel_y_edicion() {
+    let now = parse_date("2027-01-01").unwrap();
+    let free = Gate::free();
+    let full = free.limits(false);
+    assert_eq!(full.tunnels, Some(FREE_TUNNELS));
+    assert_eq!((full.profiles, full.snippets, full.ai), (None, None, true));
+    let lite = free.limits(true);
+    assert_eq!(lite.profiles, Some(LITE_PROFILES));
+    assert_eq!(lite.snippets, Some(LITE_SNIPPETS));
+    assert_eq!(lite.tunnels, Some(0));
+    assert!(!lite.ai);
+
+    // Pro quita todos los topes, también en Lite (portable).
+    let pro = Gate::new(
+        Some(
+            verifier()
+                .verify(&sign_with(&SEED, &data(Tier::Pro)))
+                .unwrap(),
+        ),
+        now,
+        0,
+    );
+    assert_eq!(pro.limits(true), Limits::NONE);
+    assert_eq!(pro.limits(false), Limits::NONE);
+
+    // Complemento de túneles sobre Free: solo quita ese tope.
+    let mut d = data(Tier::Free);
+    d.features = vec![Feature::UnlimitedTunnels];
+    let addon = Gate::new(
+        Some(verifier().verify(&sign_with(&SEED, &d)).unwrap()),
+        now,
+        0,
+    );
+    assert_eq!(addon.limits(true).tunnels, None);
+    assert_eq!(addon.limits(true).profiles, Some(LITE_PROFILES));
 }
 
 #[test]

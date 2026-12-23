@@ -375,7 +375,7 @@ mod enabled {
         let state = app.state::<AppState>();
         let settings = state.ai.settings();
         // Sin licencia que incluya el copiloto, no se enciende al arrancar (queda apagada).
-        if !settings.enabled || state.require(termx_license::Feature::AiCopilot).is_err() {
+        if !settings.enabled || state.require_ai(termx_license::Feature::AiExplain).is_err() {
             return;
         }
         let app = app.clone();
@@ -409,7 +409,7 @@ mod enabled {
         settings: AiSettings,
     ) -> Result<AiStatus, CmdError> {
         crate::edition::require(crate::edition::Capability::Ai)?;
-        state.require(termx_license::Feature::AiCopilot)?;
+        state.require_ai(termx_license::Feature::AiExplain)?;
         state.ai.enable(&state.paths.ai(), settings).await?;
         Ok(state.ai.status())
     }
@@ -434,7 +434,7 @@ mod enabled {
         id: String,
     ) -> Result<(), CmdError> {
         crate::edition::require(crate::edition::Capability::Ai)?;
-        state.require(termx_license::Feature::AiCopilot)?;
+        state.require_ai(termx_license::Feature::AiExplain)?;
         let model = engine::catalog::find(&id)
             .ok_or_else(|| CmdError::new("invalid", "modelo desconocido"))?;
         let cancel = CancelFlag::default();
@@ -634,7 +634,11 @@ mod enabled {
         lang: Language,
     ) -> Result<CopilotAnswer, CmdError> {
         crate::edition::require(crate::edition::Capability::Ai)?;
-        state.require(termx_license::Feature::AiCopilot)?;
+        // Explicar errores es Free; pedir comandos en lenguaje natural es Pro.
+        state.require_ai(match task {
+            CopilotTask::ExplainError => termx_license::Feature::AiExplain,
+            CopilotTask::Translate { .. } => termx_license::Feature::AiCopilot,
+        })?;
         let ai = &state.ai.controller;
         if !ai.is_enabled() {
             return Err(AiError::Disabled.into());

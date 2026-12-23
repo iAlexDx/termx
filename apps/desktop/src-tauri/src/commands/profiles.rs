@@ -26,6 +26,22 @@ async fn mutate<T>(
     Ok(out)
 }
 
+fn sessions(store: &ProfileStore) -> usize {
+    store
+        .nodes()
+        .iter()
+        .filter(|n| n.kind == NodeKind::Session)
+        .count()
+}
+
+/// Error `limitProfiles` si el árbol pasa del tope de sesiones guardadas (Lite sin licencia).
+fn check_profiles(max: Option<u32>, store: &ProfileStore) -> Result<(), CmdError> {
+    match max {
+        Some(max) if sessions(store) > max as usize => Err(CmdError::limit("limitProfiles", max)),
+        _ => Ok(()),
+    }
+}
+
 fn read<T>(state: &AppState, f: impl FnOnce(&ProfileStore) -> T) -> Result<T, CmdError> {
     let store = state
         .profiles
@@ -47,7 +63,14 @@ pub async fn profile_add(
     name: String,
     settings: Settings,
 ) -> Result<String, CmdError> {
+    let max = state.limits().profiles;
     mutate(&state, |s| {
+        if kind == NodeKind::Session
+            && let Some(max) = max
+            && sessions(s) >= max as usize
+        {
+            return Err(CmdError::limit("limitProfiles", max));
+        }
         Ok(s.add(parent.as_deref(), kind, &name, settings)?)
     })
     .await
@@ -84,7 +107,16 @@ pub async fn profile_delete(state: State<'_, AppState>, id: String) -> Result<us
 
 #[tauri::command]
 pub async fn profile_duplicate(state: State<'_, AppState>, id: String) -> Result<String, CmdError> {
-    mutate(&state, |s| Ok(s.duplicate(&id)?)).await
+    let max = state.limits().profiles;
+    mutate(&state, |s| {
+        // Duplicar una carpeta copia todas sus sesiones: se prueba sobre una copia.
+        let mut next = s.clone();
+        let out = next.duplicate(&id)?;
+        check_profiles(max, &next)?;
+        *s = next;
+        Ok(out)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -99,4 +131,28 @@ pub fn profiles_search(
     limit: Option<usize>,
 ) -> Result<Vec<SearchHit>, CmdError> {
     read(&state, |s| s.search(&query, limit.unwrap_or(20)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicar_una_carpeta_respeta_el_tope_de_sesiones() {
+        let mut s = ProfileStore::default();
+        let dir = s
+            .add(None, NodeKind::Folder, "Core", Settings::default())
+            .unwrap();
+        for name in ["r1", "r2"] {
+            s.add(Some(&dir), NodeKind::Session, name, Settings::default())
+                .unwrap();
+        }
+        assert_eq!(sessions(&s), 2);
+        assert!(check_profiles(Some(2), &s).is_ok());
+        let mut next = s.clone();
+        next.duplicate(&dir).unwrap();
+        let err = check_profiles(Some(3), &next).unwrap_err();
+        assert_eq!((err.code, err.limit), ("limitProfiles", Some(3)));
+        assert!(check_profiles(None, &next).is_ok());
+    }
 }

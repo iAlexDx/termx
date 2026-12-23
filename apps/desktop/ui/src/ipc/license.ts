@@ -2,7 +2,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Tier = "free" | "pro" | "enterprise";
-export type Feature = "multiExec" | "scripting" | "aiCopilot" | "teamVaults" | "sso" | "sessionAudit";
+export type Feature =
+  | "aiExplain" | "multiExec" | "scripting" | "aiCopilot" | "unlimitedTunnels"
+  | "vaultSync" | "teamVaults" | "sso" | "sessionAudit" | "policies";
 export type LicenseState = "valid" | "expired" | "notCovered";
 
 export interface FeatureInfo {

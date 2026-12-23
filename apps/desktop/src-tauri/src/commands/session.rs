@@ -610,7 +610,7 @@ pub async fn open_session(
     let mut live = LiveSession::new(session, profile_hint);
     live.log_recipe = log_recipe;
     let live = Arc::new(live);
-    let (tunnels, tunnel_errors) = open_profile_tunnels(&live, tunnels).await;
+    let (tunnels, tunnel_errors) = open_profile_tunnels(&state, &live, tunnels).await;
     let id = state.insert(live);
     Ok(OpenedSession {
         id,
