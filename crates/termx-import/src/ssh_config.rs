@@ -5,10 +5,12 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use termx_profiles::{Protocol, Settings, TunnelKind, TunnelSpec};
+use termx_profiles::{Protocol, ProxyKind, Settings, TunnelKind, TunnelSpec};
 
 use crate::{
-    Draft, JumpSpec, Parsed, Warning, key_file, non_empty, port_setting,
+    Draft, JumpSpec, Parsed, Warning,
+    access::{ProxySpec, auth, redact, set_proxy},
+    non_empty, port_setting,
     text::{bind_port, dest, home, host_port, words},
     warning,
 };
@@ -52,7 +54,7 @@ pub fn directive(line: &str) -> Option<(String, String)> {
 }
 
 /// `*` y `?`, sin distinguir mayúsculas.
-fn glob(pattern: &str, text: &str) -> bool {
+pub fn glob(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.to_lowercase().chars().collect();
     let t: Vec<char> = text.to_lowercase().chars().collect();
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
@@ -254,29 +256,25 @@ fn session(cfg: &Config, alias: &str, gateway: bool) -> Draft {
     let key = r
         .all("identityfile")
         .find(|k| !k.eq_ignore_ascii_case("none"))
-        .map(|k| k.replace("%d", "~").replace("${HOME}", "~"));
-    if let Some(k) = &key {
-        if k.contains('%') || k.contains("${") {
-            warnings.push(warning("keyPath", k));
-        } else if k.trim_end_matches(".pub").ends_with("_sk") {
-            warnings.push(warning("hardwareKey", k));
-        } else if k.ends_with(".pub") {
-            warnings.push(warning("agent", k));
+        .map(|k| local_path(&k));
+    let certificate = r
+        .first("certificatefile")
+        .filter(|c| !c.eq_ignore_ascii_case("none"))
+        .map(|c| local_path(&c));
+    for p in [&key, &certificate].into_iter().flatten() {
+        if p.contains('%') || p.contains("${") {
+            warnings.push(warning("keyPath", p));
         }
     }
     let agent = r
         .first("identityagent")
-        .filter(|a| !a.eq_ignore_ascii_case("none"));
-    if let Some(a) = agent {
-        warnings.push(warning("agent", a));
-    }
-    for k in ["pkcs11provider", "securitykeyprovider"] {
-        if let Some(p) = r.first(k).filter(|p| !p.eq_ignore_ascii_case("none")) {
-            warnings.push(warning("hardwareKey", p));
-        }
-    }
-    if let Some(c) = r.first("certificatefile") {
-        warnings.push(warning("certificate", c));
+        .filter(|a| !a.eq_ignore_ascii_case("none"))
+        .map(|a| agent_socket(&a, &mut warnings));
+    if let Some(p) = r
+        .first("pkcs11provider")
+        .filter(|p| !p.eq_ignore_ascii_case("none"))
+    {
+        warnings.push(warning("smartCard", p));
     }
     if r.yes("forwardagent") {
         warnings.push(warning("agentForward", ""));
@@ -288,26 +286,54 @@ fn session(cfg: &Config, alias: &str, gateway: bool) -> Draft {
         warnings.push(warning("remoteCommand", c));
     }
 
-    let jumps = jumps(&r, alias, &mut warnings);
     let tunnels = tunnels(&r, &mut warnings);
+    let mut settings = Settings {
+        protocol: Some(Protocol::Ssh),
+        host: Some(host),
+        port: port_setting(port, Protocol::Ssh),
+        username: r.first("user"),
+        auth: auth(key, certificate, agent, &mut warnings),
+        legacy_algorithms: legacy(&r).then_some(true),
+        keepalive_secs: r.first("serveraliveinterval").and_then(|s| s.parse().ok()),
+        tunnels: (!tunnels.is_empty()).then_some(tunnels),
+        ..Default::default()
+    };
+    let jumps = jumps(&r, alias, &mut settings, &mut warnings);
     Draft {
         name: alias.into(),
-        settings: Settings {
-            protocol: Some(Protocol::Ssh),
-            host: Some(host),
-            port: port_setting(port, Protocol::Ssh),
-            username: r.first("user"),
-            auth: key.map(key_file),
-            legacy_algorithms: legacy(&r).then_some(true),
-            keepalive_secs: r.first("serveraliveinterval").and_then(|s| s.parse().ok()),
-            tunnels: (!tunnels.is_empty()).then_some(tunnels),
-            ..Default::default()
-        },
+        settings,
         jumps,
         warnings,
         gateway,
         ..Default::default()
     }
+}
+
+/// Rutas con `%d` o `${HOME}` → `~`, que TermX expande al conectar.
+fn local_path(path: &str) -> String {
+    path.replace("%d", "~").replace("${HOME}", "~")
+}
+
+/// Socket de `IdentityAgent`; `None` = el del sistema. Admite `$VARIABLE`.
+fn agent_socket(value: &str, warnings: &mut Vec<Warning>) -> Option<String> {
+    let path = local_path(value);
+    let variable = path
+        .strip_prefix('$')
+        .map(|v| v.trim_matches(['{', '}']))
+        .unwrap_or(&path);
+    if variable == "SSH_AUTH_SOCK" {
+        return None;
+    }
+    let path = if path.starts_with('$') {
+        std::env::var(variable).unwrap_or_default()
+    } else {
+        path
+    };
+    if path.is_empty() || path.contains('%') {
+        warnings.push(warning("agentSocket", value));
+        return None;
+    }
+    Some(path)
 }
 
 /// El config pide algoritmos que TermX solo ofrece en modo "equipos antiguos".
@@ -333,8 +359,14 @@ fn legacy(r: &Resolved) -> bool {
     ) || has("hostkeyalgorithms", &["ssh-rsa", "ssh-dss"])
 }
 
-/// `ProxyJump` o el `ProxyCommand ssh -W %h:%p bastion` de antes; cualquier otro, aviso.
-fn jumps(r: &Resolved, alias: &str, warnings: &mut Vec<Warning>) -> Vec<JumpSpec> {
+/// `ProxyJump` o el `ProxyCommand ssh -W %h:%p bastion` de antes. Los comandos que usan un
+/// proxy HTTP o SOCKS5 pasan a ser el proxy de la sesión; cualquier otro, aviso.
+fn jumps(
+    r: &Resolved,
+    alias: &str,
+    settings: &mut Settings,
+    warnings: &mut Vec<Warning>,
+) -> Vec<JumpSpec> {
     // Entre ProxyJump y ProxyCommand también gana el primero que aparece.
     let first =
         r.0.iter()
@@ -362,10 +394,116 @@ fn jumps(r: &Resolved, alias: &str, warnings: &mut Vec<Warning>) -> Vec<JumpSpec
             }
         }
         None => {
-            warnings.push(warning("proxy", value));
+            let spec = proxy_spec(value).unwrap_or_default();
+            set_proxy(settings, warnings, spec, redact(value));
             Vec::new()
         }
     }
+}
+
+/// Proxy de los comandos habituales: `nc` (OpenBSD), `ncat`, `connect` y `corkscrew`, siempre
+/// que solo unan con `%h %p`.
+fn proxy_spec(command: &str) -> Option<ProxySpec> {
+    let w = words(command);
+    let program = w.first()?.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    let args = match &w[1..] {
+        [args @ .., h, p] if h == "%h" && p == "%p" => args,
+        // corkscrew admite un archivo con el usuario y la contraseña al final.
+        [host, port, h, p, _] if program.starts_with("corkscrew") && h == "%h" && p == "%p" => {
+            return Some(ProxySpec {
+                kind: Some(ProxyKind::Http),
+                host: host.clone(),
+                port: port.parse().ok()?,
+                user: Some("corkscrew".into()),
+            });
+        }
+        _ => return None,
+    };
+    let address = |s: &str, default: u16| -> Option<(String, u16)> {
+        let (host, port) = host_port(s)?;
+        Some((host, port.unwrap_or(default)))
+    };
+    let mut it = args.iter();
+    let mut spec = ProxySpec::default();
+    match program.trim_end_matches(".exe") {
+        "nc" | "netcat" | "nc.openbsd" => {
+            let (mut kind, mut at) = ("5", None);
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "-X" => kind = it.next()?,
+                    "-x" => at = it.next(),
+                    "-P" => spec.user = it.next().cloned(),
+                    "-w" | "-q" => {
+                        it.next()?;
+                    }
+                    "-v" | "-n" | "-4" | "-6" | "-N" => {}
+                    _ => return None,
+                }
+            }
+            let http = kind.eq_ignore_ascii_case("connect");
+            spec.kind = match kind {
+                _ if http => Some(ProxyKind::Http),
+                "5" => Some(ProxyKind::Socks5),
+                _ => None,
+            };
+            (spec.host, spec.port) = address(at?, if http { 3128 } else { 1080 })?;
+        }
+        "ncat" => {
+            let (mut kind, mut at) = ("http".to_string(), None);
+            while let Some(a) = it.next() {
+                let (name, inline) = match a.split_once('=') {
+                    Some((n, v)) => (n, Some(v.to_string())),
+                    None => (a.as_str(), None),
+                };
+                let mut value = || inline.clone().or_else(|| it.next().cloned());
+                match name {
+                    "--proxy" => at = value(),
+                    "--proxy-type" => kind = value()?.to_ascii_lowercase(),
+                    // `usuario:contraseña`: la contraseña no se lee.
+                    "--proxy-auth" => {
+                        spec.user = value()?.split(':').next().map(str::to_string);
+                    }
+                    "-v" | "-4" | "-6" => {}
+                    _ => return None,
+                }
+            }
+            spec.kind = match kind.as_str() {
+                "http" => Some(ProxyKind::Http),
+                "socks5" => Some(ProxyKind::Socks5),
+                _ => None,
+            };
+            let default = if kind == "http" { 3128 } else { 1080 };
+            (spec.host, spec.port) = address(&at?, default)?;
+        }
+        "connect" | "connect-proxy" => {
+            while let Some(a) = it.next() {
+                let (kind, default) = match a.as_str() {
+                    "-H" => (Some(ProxyKind::Http), 80),
+                    "-S" => (Some(ProxyKind::Socks5), 1080),
+                    "-5" => continue,
+                    _ => return None,
+                };
+                let at = it.next()?;
+                let at = match at.rsplit_once('@') {
+                    Some((u, at)) => {
+                        spec.user = u.split(':').next().map(str::to_string);
+                        at
+                    }
+                    None => at,
+                };
+                spec.kind = kind;
+                (spec.host, spec.port) = address(at, default)?;
+            }
+        }
+        "corkscrew" => {
+            let [host, port] = args else { return None };
+            spec.kind = Some(ProxyKind::Http);
+            spec.host = host.clone();
+            spec.port = port.parse().ok()?;
+        }
+        _ => return None,
+    }
+    Some(spec)
 }
 
 /// `[usuario@]host[:puerto]` o `ssh://usuario@host:puerto`.

@@ -8,9 +8,11 @@ rust-version.workspace = true
 
 [dependencies]
 termx-profiles = { workspace = true }
+base64 = "0.22"
 encoding_rs = "0.8"
 roxmltree = "0.21"
 serde = { workspace = true }
+sha2 = "0.11"
 thiserror = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

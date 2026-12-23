@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use termx_profiles::{AuthSetting, TunnelKind};
+use termx_profiles::{AuthSetting, ProxyKind, TunnelKind};
 
 use super::*;
 
@@ -40,6 +40,11 @@ fn key(s: &Imported) -> Option<&str> {
         Some(AuthSetting::KeyFile { path, .. }) => Some(path),
         _ => None,
     }
+}
+
+fn proxy(s: &Imported) -> Option<(ProxyKind, &str, u16)> {
+    let p = s.settings.proxy.as_ref()?;
+    Some((p.kind, &p.host, p.port))
 }
 
 const SSH_CONFIG: &str = r#"
@@ -135,9 +140,120 @@ fn ssh_config_aplica_comodines_y_saltos() {
 
     let mut c = codes(by(&i, "nube"));
     c.sort();
-    assert_eq!(c, ["agentForward", "certificate", "hardwareKey", "proxy"]);
+    assert_eq!(c, ["agentForward"]);
+    let nube = by(&i, "nube");
+    assert_eq!(proxy(nube), Some((ProxyKind::Http, "proxy", 3128)));
+    assert_eq!(
+        nube.settings.auth,
+        Some(AuthSetting::KeyFile {
+            path: "~/.ssh/id_ed25519_sk".into(),
+            passphrase_credential_id: None,
+            certificate_path: Some("~/.ssh/id-cert.pub".into()),
+        })
+    );
     assert!(i.sessions.iter().any(|s| codes(s).contains(&"match")));
     assert!(!i.sessions.iter().any(|s| s.name.contains('*')));
+}
+
+#[test]
+fn ssh_config_proxy_commands() {
+    let one = |command: &str| {
+        let text = format!("Host x\n  ProxyCommand {command}\n");
+        let i = read("proxy-config", text.as_bytes());
+        let s = &i.sessions[0];
+        let p = proxy(s).map(|(k, h, p)| (k, h.to_string(), p));
+        (p, s.warnings.clone())
+    };
+    use ProxyKind::{Http, Socks5};
+    for (command, kind, host, port) in [
+        ("nc -X connect -x px.lab:8080 %h %p", Http, "px.lab", 8080),
+        ("/usr/bin/nc -x px.lab %h %p", Socks5, "px.lab", 1080),
+        ("nc -X 5 -x [fe80::1]:1081 %h %p", Socks5, "fe80::1", 1081),
+        ("ncat --proxy px.lab:3128 %h %p", Http, "px.lab", 3128),
+        (
+            "ncat --proxy-type=socks5 --proxy=px.lab %h %p",
+            Socks5,
+            "px.lab",
+            1080,
+        ),
+        ("connect -S px.lab:1080 %h %p", Socks5, "px.lab", 1080),
+        (
+            r#""C:\Git\connect.exe" -H px.lab:81 %h %p"#,
+            Http,
+            "px.lab",
+            81,
+        ),
+        ("corkscrew px.lab 8080 %h %p", Http, "px.lab", 8080),
+    ] {
+        let (p, w) = one(command);
+        assert_eq!(p, Some((kind, host.to_string(), port)), "{command}");
+        assert!(w.is_empty(), "{command}: {w:?}");
+    }
+    // Con usuario: el proxy se importa y se avisa; la contraseña no sale en ningún sitio.
+    let (p, w) = one("ncat --proxy px.lab:3128 --proxy-auth ana:secreta %h %p");
+    assert_eq!(p, Some((Http, "px.lab".into(), 3128)));
+    assert_eq!(w, [warning("proxyAuth", "ana")]);
+    for command in [
+        "nc -X 4 -x px.lab:1080 %h %p",
+        "nc -x px.lab:1080 otro 22",
+        "nc -X connect -x px.lab:0 %h %p",
+        "cloudflared access ssh --hostname %h",
+        "ncat --ssl --proxy-auth ana:secreta --proxy px.lab:1 %h %p",
+        "raro http://ana:secreta@px.lab %h %p",
+    ] {
+        let (p, w) = one(command);
+        assert_eq!(p, None, "{command}");
+        assert_eq!(w[0].code, "proxy", "{command}");
+        assert!(!w[0].detail.contains("secreta"), "{w:?}");
+    }
+}
+
+#[test]
+fn ssh_config_agente() {
+    // Llave y huella generadas con puttygen; `RFC` es la misma llave en su formato propio.
+    const PUB: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKXCH7mZP7vC6zhwyhEy27fZOoDvLJ20bQOGJH8/Eir9 red";
+    const RFC: &str = "---- BEGIN SSH2 PUBLIC KEY ----\nComment: \"red\"\nAAAAC3NzaC1lZDI1NTE5AAAAIKXCH7mZP7vC6zhwyhEy27fZOoDvLJ20bQOGJH8/\nEir9\n---- END SSH2 PUBLIC KEY ----";
+    const FP: &str = "SHA256:QilCfxCtu5iOZyM8DdAibBFomzA017O4MC7xGCBxP1Q";
+    let dir = tmp("agente");
+    let public = dir.join("red.pub");
+    std::fs::write(&public, PUB).unwrap();
+    std::fs::write(dir.join("rfc.pub"), RFC).unwrap();
+    let text = format!(
+        "Host fija\n IdentityFile {0}\n IdentityAgent ~/.1password/agent.sock\n\
+         Host rfc\n IdentityFile {1}\n\
+         Host perdida\n IdentityFile {0}.no.pub\n\
+         Host todas\n IdentityAgent SSH_AUTH_SOCK\n\
+         Host archivo\n IdentityFile ~/.ssh/id\n IdentityAgent /run/a.sock\n\
+         Host variable\n IdentityAgent $TERMX_NO_EXISTE\n\
+         Host nada\n IdentityAgent none\n",
+        public.display(),
+        dir.join("rfc.pub").display()
+    );
+    std::fs::write(dir.join("config"), text).unwrap();
+    let i = read_path(&dir.join("config")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let agent = |socket: Option<&str>, fingerprint: Option<&str>| {
+        Some(AuthSetting::Agent {
+            socket: socket.map(Into::into),
+            fingerprint: fingerprint.map(Into::into),
+        })
+    };
+    let fija = by(&i, "fija");
+    assert_eq!(
+        fija.settings.auth,
+        agent(Some("~/.1password/agent.sock"), Some(FP))
+    );
+    assert!(fija.warnings.is_empty());
+    assert_eq!(by(&i, "rfc").settings.auth, agent(None, Some(FP)));
+    assert_eq!(by(&i, "perdida").settings.auth, agent(None, None));
+    assert_eq!(codes(by(&i, "perdida")), ["agentKey"]);
+    assert_eq!(by(&i, "todas").settings.auth, agent(None, None));
+    assert_eq!(key(by(&i, "archivo")), Some("~/.ssh/id"));
+    assert_eq!(codes(by(&i, "archivo")), ["agent"]);
+    assert_eq!(by(&i, "variable").settings.auth, agent(None, None));
+    assert_eq!(codes(by(&i, "variable")), ["agentSocket"]);
+    assert_eq!(by(&i, "nada").settings.auth, None);
 }
 
 #[test]
@@ -188,6 +304,7 @@ const PUTTY_REG: &str = r#"Windows Registry Editor Version 5.00
 "PortNumber"=dword:000008ae
 "Protocol"="ssh"
 "PublicKeyFile"="C:\\llaves\\red.ppk"
+"DetachedCertificate"="C:\\llaves\\red-cert.pub"
 "PortForwardings"="L8080=10.0.0.9:80,4R127.0.0.1:9000=localhost:3000,D1080="
 "ProxyMethod"=dword:00000006
 "ProxyHost"="puerta"
@@ -208,6 +325,14 @@ const PUTTY_REG: &str = r#"Windows Registry Editor Version 5.00
 "ProxyMethod"=dword:00000002
 "ProxyHost"="socks.example"
 "ProxyPort"=dword:00000438
+
+[HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\directo]
+"HostName"="r1.lab"
+"Protocol"="ssh"
+"ProxyMethod"=dword:00000003
+"ProxyHost"="px.example"
+"ProxyPort"=dword:00000c38
+"ProxyExcludeList"="10.1.*, *.lab"
 
 [HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\plink]
 "HostName"="10.1.0.4"
@@ -238,7 +363,7 @@ fn putty_reg_en_utf16() {
     bytes.extend(crlf.encode_utf16().flat_map(u16::to_le_bytes));
     let i = read("putty.reg", &bytes);
     assert_eq!(i.source, Source::Putty);
-    assert_eq!(i.sessions.len(), 5, "{:#?}", i.sessions);
+    assert_eq!(i.sessions.len(), 6, "{:#?}", i.sessions);
     assert_eq!(jump(&i, "plink").unwrap().name, "puerta");
     let mx = by(&i, "Sitio México");
     assert_eq!(mx.settings.host.as_deref(), Some("10.1.0.1"));
@@ -261,7 +386,14 @@ fn putty_reg_en_utf16() {
     let sw = by(&i, "switch");
     assert_eq!(sw.settings.protocol, Some(Protocol::Telnet));
     assert_eq!(sw.settings.port, None);
-    assert_eq!(sw.warnings[0].detail, "SOCKS5 socks.example:1080");
+    assert_eq!(proxy(sw), Some((ProxyKind::Socks5, "socks.example", 1080)));
+    assert!(sw.warnings.is_empty());
+    let directo = by(&i, "directo");
+    assert_eq!((proxy(directo), directo.warnings.len()), (None, 0));
+    assert!(matches!(
+        &mx.settings.auth,
+        Some(AuthSetting::KeyFile { certificate_path: Some(c), .. }) if c == r"C:\llaves\red-cert.pub"
+    ));
 
     let s = by(&i, "consola").settings.serial.clone().unwrap();
     assert_eq!((s.port.as_str(), s.baud_rate), ("COM4", 115_200));
@@ -319,7 +451,7 @@ fn mobaxterm_carpetas_gateways_y_tipos() {
 
     let d = by(&i, "doble");
     assert_eq!(key(d), Some(r"C:\k\id"));
-    assert_eq!(d.warnings[0].detail, "px.example:3128");
+    assert_eq!(proxy(d), Some((ProxyKind::Http, "px.example", 3128)));
     let last = jump(&i, "doble").unwrap();
     assert_eq!(last.settings.host.as_deref(), Some("b.example"));
     assert_eq!(last.settings.port, Some(2200));
@@ -356,6 +488,15 @@ fn mobaxterm_carpetas_gateways_y_tipos() {
 const CRT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <VanDyke version="3.0">
   <key name="Global"><string name="Hostname">no</string></key>
+  <key name="Firewalls">
+    <key name="Salida">
+      <string name="Firewall Type">HTTP</string>
+      <string name="Firewall Address">px.example</string>
+      <dword name="Firewall Port">8080</dword>
+      <string name="Firewall User">viejo</string>
+      <string name="Firewall Password V2">03:secreto</string>
+    </key>
+  </key>
   <key name="Sessions">
     <key name="Default"><string name="Hostname"></string><string name="Protocol Name">SSH2</string></key>
     <key name="Core &amp; WAN">
@@ -377,7 +518,7 @@ const CRT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <string name="Protocol Name">SSH2</string>
         <string name="Hostname">203.0.113.4</string>
         <dword name="[SSH2] Port">22</dword>
-        <string name="Firewall Name">None</string>
+        <string name="Firewall Name">Salida</string>
       </key>
     </key>
     <key name="escritorio"><string name="Protocol Name">RDP</string><string name="Hostname">10.4.0.9</string></key>
@@ -395,7 +536,10 @@ fn securecrt_xml() {
     assert_eq!(key(pe), Some(r"C:\k\id_rsa"));
     assert_eq!(pe.notes, "PE principal\nrack 4");
     assert_eq!(codes(pe), ["tunnelsSkipped"]);
-    assert_eq!(jump(&i, "pe-01").unwrap().name, "puerta");
+    let gw = jump(&i, "pe-01").unwrap();
+    assert_eq!(gw.name, "puerta");
+    assert_eq!(proxy(gw), Some((ProxyKind::Http, "px.example", 8080)));
+    assert_eq!(codes(gw), ["jumpCredential"]);
     assert!(!format!("{i:?}").contains("secreto"));
     assert_eq!(i.skipped[0].kind, "RDP");
 }
@@ -414,9 +558,15 @@ fn securecrt_carpeta_config() {
          S:\"Firewall Name\"=Corp SOCKS\r\n",
     )
     .unwrap();
+    std::fs::create_dir_all(dir.join("Firewalls")).unwrap();
+    std::fs::write(
+        dir.join("Firewalls/Corp SOCKS.ini"),
+        "S:\"Firewall Type\"=SOCKSv5\r\nS:\"Firewall Address\"=10.5.0.9\r\nD:\"Firewall Port\"=00000438\r\nS:\"Firewall User\"=ana\r\n",
+    )
+    .unwrap();
     std::fs::write(
         s.join("Lab/tel.ini"),
-        "S:\"Protocol Name\"=Telnet\r\nS:\"Hostname\"=10.5.0.2\r\nD:\"Port\"=00000017\r\nD:\"[SSH2] Port\"=00000016\r\n",
+        "S:\"Protocol Name\"=Telnet\r\nS:\"Hostname\"=10.5.0.2\r\nS:\"Firewall Name\"=Borrado\r\nD:\"Port\"=00000017\r\nD:\"[SSH2] Port\"=00000016\r\n",
     )
     .unwrap();
     std::fs::write(
@@ -431,8 +581,10 @@ fn securecrt_carpeta_config() {
         assert_eq!(sw.folder, ["Lab", "Acceso"]);
         assert_eq!(sw.settings.port, Some(2222));
         assert_eq!(sw.notes, "uno\ndos");
-        assert_eq!(sw.warnings[0].detail, "Corp SOCKS");
+        assert_eq!(proxy(sw), Some((ProxyKind::Socks5, "10.5.0.9", 1080)));
+        assert_eq!(sw.warnings, [warning("proxyAuth", "ana")]);
         let t = by(&i, "tel");
+        assert_eq!(t.warnings, [warning("proxy", "Borrado")]);
         assert_eq!(
             (t.settings.protocol, t.settings.port),
             (Some(Protocol::Telnet), None)

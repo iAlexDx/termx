@@ -4,10 +4,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use termx_profiles::{Protocol, SerialSettings, Settings, TunnelKind, TunnelSpec};
+use termx_profiles::{Protocol, ProxyKind, SerialSettings, Settings, TunnelKind, TunnelSpec};
 
 use crate::{
-    Draft, JumpSpec, Parsed, Result, key_file, non_empty, port_setting, split_user,
+    Draft, JumpSpec, Parsed, Result,
+    access::{ProxySpec, auth, redact, set_proxy},
+    non_empty, port_setting, split_user,
+    ssh_config::glob,
     text::{bind_port, dest, percent_decode},
     warning,
 };
@@ -215,6 +218,12 @@ fn add(name: &str, v: &Values, out: &mut Parsed) {
     let mut jumps = Vec::new();
     match num("ProxyMethod").unwrap_or(0) {
         0 => {}
+        // Destinos que PuTTY conecta sin pasar por el proxy: `*.lab, 10.1.*`.
+        _ if get("ProxyExcludeList").is_some_and(|list| {
+            let host = settings.host.as_deref().unwrap_or_default();
+            list.split([',', ' '])
+                .any(|p| !p.is_empty() && glob(p, host))
+        }) => {}
         // SSH como proxy: `ProxyHost` puede ser también el nombre de una sesión guardada.
         6 if protocol == Protocol::Ssh => {
             let raw = get("ProxyHost").unwrap_or_default();
@@ -231,7 +240,7 @@ fn add(name: &str, v: &Values, out: &mut Parsed) {
             let cmd = get("ProxyTelnetCommand").unwrap_or_default();
             match plink(&cmd) {
                 Some(j) => jumps.push(j),
-                None => warnings.push(warning("proxy", cmd)),
+                None => warnings.push(warning("proxy", redact(&cmd))),
             }
         }
         n => {
@@ -244,19 +253,26 @@ fn add(name: &str, v: &Values, out: &mut Parsed) {
                 _ => "SSH",
             };
             let host = get("ProxyHost").unwrap_or_default();
-            let port = num("ProxyPort")
-                .map(|p| format!(":{p}"))
-                .unwrap_or_default();
-            warnings.push(warning("proxy", format!("{kind} {host}{port}")));
+            let port = num("ProxyPort").unwrap_or(0);
+            let detail = format!("{kind} {host}:{port}");
+            let spec = ProxySpec {
+                kind: match n {
+                    2 => Some(ProxyKind::Socks5),
+                    3 => Some(ProxyKind::Http),
+                    _ => None,
+                },
+                host,
+                port: u16::try_from(port).unwrap_or(0),
+                user: get("ProxyUsername"),
+            };
+            set_proxy(&mut settings, &mut warnings, spec, detail);
         }
     }
     if protocol == Protocol::Ssh {
-        settings.auth = get("PublicKeyFile").map(key_file);
+        let certificate = get("DetachedCertificate");
+        settings.auth = auth(get("PublicKeyFile"), certificate, None, &mut warnings);
         if num("SshProt") == Some(0) {
             warnings.push(warning("ssh1", ""));
-        }
-        if let Some(c) = get("DetachedCertificate") {
-            warnings.push(warning("certificate", c));
         }
         if num("AgentFwd") == Some(1) {
             warnings.push(warning("agentForward", ""));

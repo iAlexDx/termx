@@ -4,9 +4,13 @@
 //! El formato no está documentado por Mobatek; las posiciones de SSH salen de
 //! <https://gist.github.com/Ruzgfpegk/ab597838e4abbe8de30d7224afd062ea>.
 
-use termx_profiles::{Protocol, SerialSettings, Settings};
+use termx_profiles::{Protocol, ProxyKind, SerialSettings, Settings};
 
-use crate::{Draft, JumpSpec, Parsed, key_file, non_empty, port_setting, split_user, warning};
+use crate::{
+    Draft, JumpSpec, Parsed,
+    access::{ProxySpec, set_proxy},
+    key_file, non_empty, port_setting, split_user, warning,
+};
 
 pub fn parse(text: &str) -> Parsed {
     let mut out = Parsed::default();
@@ -137,9 +141,20 @@ fn session(name: &str, folder: &[String], def: &str, out: &mut Parsed) {
                     key: keys.get(k).and_then(|p| path(p)),
                 });
             }
-            // 0 = ninguno; el tipo exacto no importa porque aún no se reproduce.
+            // 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP, 4 = Telnet, 5 = comando local.
             if !matches!(get(19), "" | "0" | "-1") && !get(20).is_empty() {
-                warnings.push(warning("proxy", format!("{}:{}", get(20), get(21))));
+                let spec = ProxySpec {
+                    kind: match get(19) {
+                        "2" => Some(ProxyKind::Socks5),
+                        "3" => Some(ProxyKind::Http),
+                        _ => None,
+                    },
+                    host: unescape(get(20)),
+                    port: get(21).parse().unwrap_or(0),
+                    user: user(get(22)),
+                };
+                let detail = format!("{}:{}", spec.host, get(21));
+                set_proxy(&mut s, &mut warnings, spec, detail);
             }
         }
         s

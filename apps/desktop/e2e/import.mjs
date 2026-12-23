@@ -1,6 +1,8 @@
 // E2E de importar sesiones de otros clientes. Ver e2e/README.md.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
@@ -90,6 +92,7 @@ async function waitTrue(fn, msg, ms = 10000) {
 rmSync(HOME, { recursive: true, force: true });
 mkdirSync(`${HOME}/.ssh`, { recursive: true });
 execFileSync("puttygen", ["-q", "-t", "ed25519", "-o", `${HOME}/.ssh/red.ppk`, "--new-passphrase", "/dev/null"]);
+execFileSync("puttygen", [`${HOME}/.ssh/red.ppk`, "-O", "public-openssh", "-o", `${HOME}/.ssh/red.pub`]);
 writeFileSync(`${HOME}/.ssh/config`, `Host puerta
   HostName 127.0.0.1
   Port 2270
@@ -102,7 +105,17 @@ Host core-rtr-01
 
 Host web-nube
   HostName 198.51.100.7
-  ProxyCommand nc -X connect -x proxy:3128 %h %p
+  ProxyCommand nc -X 4 -x proxy:1080 %h %p
+
+Host sw-proxy
+  HostName sw.invalid
+  Port 2275
+  ProxyCommand nc -X connect -x 127.0.0.1:3199 %h %p
+
+Host con-agente
+  HostName 198.51.100.8
+  IdentityFile ~/.ssh/red.pub
+  IdentityAgent ~/.1password/agent.sock
 
 Host *
   User netops
@@ -164,7 +177,18 @@ writeFileSync(`${HOME}/securecrt-bastiones.xml`, `<?xml version="1.0" encoding="
 `);
 writeFileSync(`${HOME}/otro.dat`, "nada que ver\n");
 
-const fakes = [["linux", 2270], ["cisco", 2271], ["linux", 2272], ["linux", 2273], ["juniper", 2274]].map(([p, port]) => spawn(FAKE, ["--persona", p, "--port", String(port)], { stdio: "ignore" }));
+const fakes = [["linux", 2270], ["cisco", 2271], ["linux", 2272], ["linux", 2273], ["juniper", 2274], ["huawei", 2275]].map(([p, port]) => spawn(FAKE, ["--persona", p, "--port", String(port)], { stdio: "ignore" }));
+// Proxy HTTP: el nombre `sw.invalid` no existe, así que solo se llega si TermX lo usa.
+const asked = [];
+const proxy = createServer().on("connect", (req, client) => {
+  asked.push(req.url);
+  const up = connect(Number(req.url.split(":")[1]), "127.0.0.1", () => {
+    client.write("HTTP/1.1 200 OK\r\n\r\n");
+    up.pipe(client).pipe(up);
+  });
+  up.on("error", () => client.destroy());
+  client.on("error", () => up.destroy());
+}).listen(3199, "127.0.0.1");
 const rows = (st) => exec(`return [...document.querySelectorAll('[data-testid="import-preview"] tr[data-status' + (arguments[0] ? '="' + arguments[0] + '"' : '') + ']')].map((r) => r.innerText)`, [st ?? ""]);
 const load = async (path) => {
   await exec(`return window.__termxImportFile(arguments[0])`, [path]);
@@ -191,9 +215,11 @@ try {
   // 1) OpenSSH, encontrado solo en este equipo.
   await openImport();
   await click(await waitFind(() => css('[data-testid="import-found"] [data-source="sshConfig"]')));
-  await waitTrue(async () => (await rows("ready")).length === 3, "deben salir 3 sesiones de ~/.ssh/config");
+  await waitTrue(async () => (await rows("ready")).length === 5, "deben salir 5 sesiones de ~/.ssh/config");
   expect((await rows()).some((r) => r.includes("vía puerta")), "falta el bastión de core-rtr-01");
-  expect((await rows()).some((r) => r.includes("proxy sin importar")), "falta el aviso del proxy");
+  expect((await rows()).some((r) => r.includes("proxy sin importar")), "falta el aviso del proxy SOCKS4");
+  expect((await rows()).some((r) => r.includes("sw-proxy") && r.includes("por proxy HTTP 127.0.0.1:3199") && !r.includes("sin importar")), "falta el proxy de sw-proxy");
+  expect((await rows()).some((r) => r.includes("con-agente") && r.includes("con agente SSH")), "falta el agente");
   // El bastión se importa aunque se desmarque, porque core-rtr-01 lo usa.
   await click(await css('[data-testid="import-preview"] input[aria-label="puerta"]'));
   expect(await exec(`const i = document.querySelector('input[aria-label="puerta"]'); return i.checked && i.disabled`), "el bastión debe seguir marcado");
@@ -210,6 +236,15 @@ try {
   await waitScreen("LAB-RT01", 15000);
   await sleep(400);
   await shot("02-conectada-por-bastion");
+
+  // 2b) Y por el proxy importado.
+  const viaProxy = await treeHas("sw-proxy");
+  await exec(`arguments[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`, [{ [EL]: viaProxy }]);
+  await trustHostKey();
+  await waitScreen("LAB-HW01", 15000);
+  expect(asked.includes("sw.invalid:2275"), `el proxy no recibió la petición: ${asked}`);
+  await sleep(400);
+  await shot("08-conectada-por-proxy");
 
   // 3) PuTTY (.reg en UTF-16).
   await openImport();
@@ -272,5 +307,7 @@ try {
   process.exitCode = 1;
 } finally {
   fakes.forEach((f) => f.kill());
+  proxy.close();
+  proxy.closeAllConnections();
   await wd("DELETE", s("")).catch(() => {});
 }

@@ -5,53 +5,71 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use termx_profiles::{Protocol, SerialSettings, Settings};
+use termx_profiles::{Protocol, ProxyKind, SerialSettings, Settings};
 
 use crate::{
-    Draft, ImportError, JumpSpec, Parsed, Result, key_file, non_empty, port_setting, split_user,
-    warning,
+    Draft, ImportError, JumpSpec, Parsed, Result,
+    access::{ProxySpec, set_proxy},
+    key_file, non_empty, port_setting, split_user, warning,
 };
 
 /// Opciones de una sesión; los números, en decimal; las listas, unidas con `\n`.
 type Values = HashMap<String, String>;
 
+/// Proxies que SecureCRT guarda aparte ("Firewalls"), por nombre; la sesión solo dice cuál usa.
+pub type Firewalls = HashMap<String, Values>;
+
 pub fn parse_xml(text: &str) -> Result<Parsed> {
     let doc = roxmltree::Document::parse(text).map_err(|e| ImportError::Corrupt(e.to_string()))?;
     let mut out = Parsed::default();
-    let sessions = doc
-        .root_element()
-        .children()
-        .find(|n| n.has_tag_name("key") && n.attribute("name") == Some("Sessions"))
-        .ok_or(ImportError::Empty)?;
-    walk(sessions, &mut Vec::new(), &mut out);
+    let section = |name: &str| {
+        doc.root_element()
+            .children()
+            .find(|n| n.has_tag_name("key") && n.attribute("name") == Some(name))
+    };
+    let firewalls: Firewalls = section("Firewalls")
+        .into_iter()
+        .flat_map(|n| n.children().filter(|k| k.has_tag_name("key")))
+        .filter_map(|k| Some((k.attribute("name")?.to_string(), xml_values(k))))
+        .collect();
+    let sessions = section("Sessions").ok_or(ImportError::Empty)?;
+    walk(sessions, &mut Vec::new(), &firewalls, &mut out);
     Ok(out)
 }
 
-fn walk(node: roxmltree::Node<'_, '_>, folder: &mut Vec<String>, out: &mut Parsed) {
+fn xml_values(key: roxmltree::Node<'_, '_>) -> Values {
+    key.children()
+        .filter(|n| n.is_element() && !n.has_tag_name("key"))
+        .filter_map(|n| {
+            let items: Vec<&str> = n
+                .children()
+                .filter(|c| c.is_element())
+                .filter_map(|c| c.text())
+                .collect();
+            let value = if n.has_tag_name("array") {
+                items.join("\n")
+            } else {
+                n.text().unwrap_or_default().to_string()
+            };
+            Some((n.attribute("name")?.to_string(), value))
+        })
+        .collect()
+}
+
+fn walk(
+    node: roxmltree::Node<'_, '_>,
+    folder: &mut Vec<String>,
+    firewalls: &Firewalls,
+    out: &mut Parsed,
+) {
     for key in node.children().filter(|n| n.has_tag_name("key")) {
         let name = key.attribute("name").unwrap_or_default();
-        let values: Values = key
-            .children()
-            .filter(|n| n.is_element() && !n.has_tag_name("key"))
-            .filter_map(|n| {
-                let items: Vec<&str> = n
-                    .children()
-                    .filter(|c| c.is_element())
-                    .filter_map(|c| c.text())
-                    .collect();
-                let value = if n.has_tag_name("array") {
-                    items.join("\n")
-                } else {
-                    n.text().unwrap_or_default().to_string()
-                };
-                Some((n.attribute("name")?.to_string(), value))
-            })
-            .collect();
+        let values = xml_values(key);
         if values.contains_key("Hostname") || values.contains_key("Protocol Name") {
-            add(name, folder.clone(), &values, out);
+            add(name, folder.clone(), &values, firewalls, out);
         } else {
             folder.push(name.into());
-            walk(key, folder, out);
+            walk(key, folder, firewalls, out);
             folder.pop();
         }
     }
@@ -97,11 +115,33 @@ fn entries(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
 
 pub fn read_dir(root: &Path) -> Result<Parsed> {
     let mut out = Parsed::default();
-    read_folder(root, &mut Vec::new(), &mut out);
+    let firewalls = read_firewalls(root);
+    read_folder(root, &mut Vec::new(), &firewalls, &mut out);
     Ok(out)
 }
 
-fn read_folder(dir: &Path, folder: &mut Vec<String>, out: &mut Parsed) {
+/// `Config/Firewalls/*.ini`, junto a la carpeta `Sessions`.
+fn read_firewalls(sessions: &Path) -> Firewalls {
+    let Some(config) = sessions.parent() else {
+        return Firewalls::new();
+    };
+    let (_, files) = entries(&config.join("Firewalls"));
+    files
+        .iter()
+        .filter_map(|f| Some((crate::file_stem(f), ini_values(&crate::read_text(f).ok()?))))
+        .collect()
+}
+
+/// Los de la configuración a la que pertenece un `.ini` suelto, si está en su sitio.
+pub fn firewalls_near(session: &Path) -> Firewalls {
+    session
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "Sessions"))
+        .map(read_firewalls)
+        .unwrap_or_default()
+}
+
+fn read_folder(dir: &Path, folder: &mut Vec<String>, firewalls: &Firewalls, out: &mut Parsed) {
     let (dirs, files) = entries(dir);
     for f in files {
         let name = crate::file_stem(&f);
@@ -109,19 +149,29 @@ fn read_folder(dir: &Path, folder: &mut Vec<String>, out: &mut Parsed) {
             continue; // __FolderData__.ini
         }
         if let Ok(text) = crate::read_text(&f) {
-            parse_ini(&name, folder.clone(), &text, out);
+            parse_ini(&name, folder.clone(), &text, firewalls, out);
         }
     }
     if folder.len() < MAX_DEPTH {
         for d in dirs {
             folder.push(crate::file_name(&d));
-            read_folder(&d, folder, out);
+            read_folder(&d, folder, firewalls, out);
             folder.pop();
         }
     }
 }
 
-pub fn parse_ini(name: &str, folder: Vec<String>, text: &str, out: &mut Parsed) {
+pub fn parse_ini(
+    name: &str,
+    folder: Vec<String>,
+    text: &str,
+    firewalls: &Firewalls,
+    out: &mut Parsed,
+) {
+    add(name, folder, &ini_values(text), firewalls, out);
+}
+
+fn ini_values(text: &str) -> Values {
     let mut values = Values::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
@@ -151,10 +201,35 @@ pub fn parse_ini(name: &str, folder: Vec<String>, text: &str, out: &mut Parsed) 
         };
         values.insert(key.into(), value);
     }
-    add(name, folder, &values, out);
+    values
 }
 
-fn add(name: &str, folder: Vec<String>, v: &Values, out: &mut Parsed) {
+/// VanDyke no documenta el formato. El tipo se guarda como `SOCKSv5`, `HTTP` o
+/// `HTTP_BASICAUTH`; se admite también el texto del diálogo (`SOCKS version 5 (…)`).
+fn proxy_spec(v: &Values) -> ProxySpec {
+    let get = |k: &str| v.get(k).and_then(|s| non_empty(s));
+    let kind = get("Firewall Type")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let http = kind.starts_with("http");
+    ProxySpec {
+        kind: if http {
+            Some(ProxyKind::Http)
+        } else if kind.starts_with("socks") && kind.contains('5') {
+            Some(ProxyKind::Socks5)
+        } else {
+            None
+        },
+        host: get("Firewall Address").unwrap_or_default(),
+        port: get("Firewall Port")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(0),
+        // Al cambiar de tipo, SecureCRT puede dejar guardado el usuario del anterior.
+        user: get("Firewall User").filter(|_| !http || kind.contains("basic")),
+    }
+}
+
+fn add(name: &str, folder: Vec<String>, v: &Values, firewalls: &Firewalls, out: &mut Parsed) {
     if folder.is_empty() && name.starts_with("Default") {
         return; // Plantillas: Default, Default_LocalShell, Default_RDP
     }
@@ -243,7 +318,10 @@ fn add(name: &str, folder: Vec<String>, v: &Values, out: &mut Parsed) {
                 session: Some(s.trim().into()),
                 ..Default::default()
             }),
-            _ => warnings.push(warning("proxy", fw)),
+            _ => {
+                let spec = firewalls.get(&fw).map(proxy_spec).unwrap_or_default();
+                set_proxy(&mut settings, &mut warnings, spec, fw);
+            }
         },
         _ => {}
     }

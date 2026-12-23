@@ -5641,9 +5641,11 @@ dependencies = [
 name = "termx-import"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "encoding_rs",
  "roxmltree",
  "serde",
+ "sha2",
  "termx-profiles",
  "thiserror 2.0.21",
  "winreg 0.56.0",
