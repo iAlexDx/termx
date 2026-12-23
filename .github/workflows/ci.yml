@@ -84,8 +84,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest (arm64) se cancelaba sin conseguir máquina; el instalador sí se compila en arm64.
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        # macOS en arm64: llama.cpp ya no publica paquete para Mac Intel.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
