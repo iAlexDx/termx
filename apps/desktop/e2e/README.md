@@ -188,3 +188,12 @@ node apps/desktop/e2e/access.mjs
 Entra con contraseña de la bóveda y código por un SOCKS5 con usuario (cancelando una vez), entra
 con el agente desde una sesión guardada y desde la conexión rápida, y enseña en inglés el PIN y
 el aviso de tocar la llave (con eventos simulados: no hay llave física).
+
+`completion.mjs` recorre el autocompletado y arranca él mismo un Cisco (2270) y un Linux (2271)
+simulados: en el Cisco comprueba que se ofrece lo ya ejecutado, que no se guardan contraseñas ni
+comandos rechazados y que la UI **no pide ningún canal SFTP**; en el Linux, rutas y `.bash_history`;
+en la terminal local, que Tab sigue llegando a bash; y termina apagándolo en Ajustes.
+
+```bash
+SHELL=/bin/bash node apps/desktop/e2e/completion.mjs
+```

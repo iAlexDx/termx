@@ -2,6 +2,7 @@ pub mod ai;
 pub mod auth_prompt;
 pub mod error;
 pub mod highlight;
+pub mod history;
 pub mod host_key;
 pub mod import;
 pub mod known_hosts;

@@ -1092,7 +1092,7 @@ export function App() {
                             open={termPanes.filter((x) => !x.empty && !t.panes.includes(x)).map((x) => ({ key: x.key, name: x.fingerprint?.hostname ?? x.name, up: !x.closed, host: paneHost(x) }))}
                             onMove={(k) => fillPane(t.key, p.key, k)} />
                         ) : (
-                          <TerminalPane key={p.epoch} target={p.target} name={p.fingerprint?.hostname ?? p.name} autoReconnect={p.autoReconnect}
+                          <TerminalPane key={p.epoch} target={p.target} name={p.fingerprint?.hostname ?? p.name} host={paneHost(p)} autoReconnect={p.autoReconnect}
                             active={on} focused={focused}
                             onFocus={focus}
                             onState={(patch) => onPaneState(t.key, p, patch)}

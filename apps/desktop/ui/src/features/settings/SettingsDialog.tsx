@@ -19,6 +19,8 @@ import type { LicenseStatus } from "../../ipc/license";
 import { updateSetAuto, updateStatus, type UpdateInfo, type UpdateStatus } from "../../ipc/updates";
 import { hasCap } from "../../ipc/edition";
 import { CURSOR_STYLES, FONT_SIZE, PASTE_LINES, SCROLLBACK, UI_DEFAULTS, useUiSettings, type UiSettings } from "./uiSettings";
+import { commandHistory } from "../completion/history";
+import { noSftp } from "../completion/controller";
 import { SHORTCUT_LIST } from "../../app/shortcuts";
 
 const AiSettingsPanel = lazy(() => import("../ai/AiSettingsPanel"));
@@ -264,6 +266,7 @@ function AppearanceSection() {
 function TerminalSection() {
   const t = useI18n().t;
   const [ui, set] = useUiSettings();
+  const [cleared, setCleared] = useState(false);
   return (
     <div>
       <Heading>{t("settings.text")}</Heading>
@@ -280,6 +283,20 @@ function TerminalSection() {
       </Row>
       <Row label={t("settings.cursorBlink")}>
         <Switch on={ui.cursorBlink} onChange={(v) => set({ cursorBlink: v })} label={t("settings.cursorBlink")} />
+      </Row>
+      <Heading>{t("completion.title")}</Heading>
+      <Row label={t("completion.enable")} hint={t("completion.enableHint")}>
+        <Switch on={ui.completion} onChange={(v) => set({ completion: v })} label={t("completion.enable")} testId="set-completion" />
+      </Row>
+      <Row label={t("completion.paths")} hint={t("completion.pathsHint")}>
+        <Switch on={ui.completion && ui.completionPaths} label={t("completion.paths")} testId="set-completionPaths"
+          onChange={(v) => { noSftp.clear(); set(v ? { completion: true, completionPaths: true } : { completionPaths: false }); }} />
+      </Row>
+      <Row label={t("completion.saved")} hint={t("completion.savedHint")}>
+        <button className={btn} disabled={cleared} data-testid="completion-clear"
+          onClick={() => { void commandHistory.clear().then(() => setCleared(true)).catch(() => {}); }}>
+          {t(cleared ? "completion.cleared" : "completion.clear")}
+        </button>
       </Row>
       <Heading>{t("settings.scrollbackClipboard")}</Heading>
       <Row label={t("settings.scrollback")} hint={t("settings.scrollbackHint")}>
@@ -304,7 +321,7 @@ function TerminalSection() {
           disabled={!ui.pasteConfirm} aria-label={t("settings.pasteConfirmLines")} data-testid="set-pasteLines"
           onChange={(e) => set({ pasteConfirmLines: Number(e.target.value) })} />
       </Row>
-      <ResetButton keys={["fontSize", "cursorStyle", "cursorBlink", "scrollback", "copyOnSelect", "rightClickPaste", "pasteConfirm", "pasteConfirmLines"]} />
+      <ResetButton keys={["fontSize", "cursorStyle", "cursorBlink", "completion", "completionPaths", "scrollback", "copyOnSelect", "rightClickPaste", "pasteConfirm", "pasteConfirmLines"]} />
     </div>
   );
 }
