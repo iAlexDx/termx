@@ -2,6 +2,7 @@
 
 Cliente SSH comercial para ingenieros de redes y DevOps (Rust + Tauri v2).
 Arquitectura, plan por fases y detalles de la PoC: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Métodos de acceso SSH (2FA, agente, certificados, llaves físicas, proxy): [docs/ACCESO-SSH.md](docs/ACCESO-SSH.md).
 
 ## App de escritorio
 
@@ -12,7 +13,7 @@ pnpm tauri dev        # abre TermX; conecta a un equipo real o al simulador de a
 pnpm tauri build      # instalador local (sin firmar)
 ```
 
-En Linux hacen falta `libwebkit2gtk-4.1-dev`, `librsvg2-dev` y `patchelf` (ver `.github/workflows/ci.yml`).
+En Linux hacen falta `libwebkit2gtk-4.1-dev`, `librsvg2-dev`, `libudev-dev` y `patchelf` (ver `.github/workflows/ci.yml`).
 
 Qué hay (Fase 1): árbol de sesiones con herencia por carpetas, bóveda cifrada para contraseñas y
 llaves, verificación de llaves de host (`known_hosts` propio), paleta `Ctrl+Shift+K`, split panes

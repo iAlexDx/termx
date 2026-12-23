@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use termx_core::{Protocol, TermEvent};
 use termx_fingerprint::{Fingerprint, ManualHint};
 use termx_serial::{SerialCloser, SerialConfig, SerialError, SerialWriter};
-use termx_ssh::{PtyWriter, SshConfig, SshConnection, SshError};
+use termx_ssh::{ProxyConfig, PtyWriter, SshConfig, SshConnection, SshError};
 use termx_telnet::{TelnetCloser, TelnetConfig, TelnetError, TelnetWriter};
 
 use termx_highlight::{Highlighter, RuleSet};
@@ -117,6 +117,8 @@ pub enum Target {
     Telnet {
         cfg: TelnetConfig,
         via: Option<SshConfig>,
+        /// Proxy de salida. Con bastión no se usa: cuenta el del primer salto.
+        proxy: Option<ProxyConfig>,
     },
     Serial(SerialConfig),
     /// Shell del propio equipo.
@@ -273,14 +275,24 @@ pub async fn open_target(
                 header,
             )
         }
-        Target::Telnet { cfg, via } => {
+        Target::Telnet { cfg, via, proxy } => {
             let mut banner = format!("Telnet {}:{}", cfg.host, cfg.port);
-            let (t, bastion) = match via {
-                None => (
+            let (t, bastion) = match (via, proxy) {
+                (None, Some(proxy)) => {
+                    let stream = termx_ssh::proxy::connect(proxy, &cfg.host, cfg.port)
+                        .await
+                        .map_err(SshError::from)?;
+                    banner = format!("{banner} (vía {})", proxy.label());
+                    (
+                        termx_telnet::connect_stream(stream, cfg, opts.cols, opts.rows),
+                        None,
+                    )
+                }
+                (None, None) => (
                     termx_telnet::connect(cfg, opts.cols, opts.rows).await?,
                     None,
                 ),
-                Some(ssh) => {
+                (Some(ssh), _) => {
                     let conn = Arc::new(SshConnection::connect(ssh).await?);
                     let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
                     let stream = conn

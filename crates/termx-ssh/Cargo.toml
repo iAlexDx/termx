@@ -18,3 +18,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 termx-testkit = { workspace = true }
+# Llave física simulada: firma como FIDO2 para comprobarlo contra un sshd de verdad.
+ed25519-dalek = "3"
+p256 = "0.14"
+sha2 = "0.11"
+tempfile = "3"

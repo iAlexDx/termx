@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod auth_prompt;
 pub mod error;
 pub mod highlight;
 pub mod history;

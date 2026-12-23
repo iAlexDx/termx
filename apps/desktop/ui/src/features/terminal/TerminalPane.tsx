@@ -295,7 +295,7 @@ export function TerminalPane({ target, name, host: device, autoReconnect, active
             // Línea de comando sin usuario (`ssh 10.0.0.1`).
             const u = await dialogs.prompt({ title: tr("terminal.usernameTitle"), label: tr("terminal.usernameLabel") });
             if (u) { t = { ...t, user: u }; continue; }
-          } else if (t.kind === "quick" && (t.protocol ?? "ssh") === "ssh" && t.auth?.kind !== "key"
+          } else if (t.kind === "quick" && (t.protocol ?? "ssh") === "ssh" && (!t.auth || t.auth.kind === "password")
             && (e.code === "needsPassword" || (e.code === "authRejected" && asked.password))) {
             // Conexión rápida sin contraseña escrita: se pregunta aquí y no queda en ningún sitio.
             const p = await dialogs.prompt({
@@ -456,7 +456,7 @@ export function TerminalPane({ target, name, host: device, autoReconnect, active
         </div>
       )}
       {closed && (
-        <div className="absolute bottom-4 right-4 flex items-center gap-3 rounded-lg border border-ink-700/80 bg-ink-900/90 px-3.5 py-2.5 text-sm shadow-xl shadow-black/50 backdrop-blur">
+        <div className="absolute bottom-4 right-4 z-10 flex items-center gap-3 rounded-lg border border-ink-700/80 bg-ink-900/90 px-3.5 py-2.5 text-sm shadow-xl shadow-black/50 backdrop-blur">
           <span className="text-ink-300">
             {closed.text}
             {closed.retryIn !== undefined && t("terminal.retryIn", { s: closed.retryIn })}

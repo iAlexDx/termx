@@ -7,15 +7,19 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, State};
-use termx_profiles::{AuthSetting, ProfileStore, Protocol, Resolved, SerialSettings, TunnelSpec};
+use termx_profiles::{
+    AuthSetting, ProfileStore, Protocol, ProxyKind, ProxySetting, Resolved, SerialSettings,
+    TunnelSpec,
+};
 use termx_session::{LogConfig, NameVars, SessionEvent, SessionOptions, SessionSink};
 
 use super::logging;
 use termx_ssh::known_hosts::TofuVerifier;
-use termx_ssh::{HostKeyPolicy, SshAuth, SshConfig};
+use termx_ssh::{AuthHooks, HostKeyPolicy, ProxyAuth, ProxyConfig, SshAuth, SshConfig};
 use termx_telnet::{Login, TelnetConfig};
 use termx_vault::{Secret, Vault};
 
+use super::auth_prompt::UiAuth;
 use super::error::CmdError;
 use super::host_key::UiPrompt;
 use super::tunnels::{TunnelInfo, open_profile_tunnels};
@@ -31,6 +35,8 @@ pub enum AuthRequest {
         path: String,
         passphrase: Option<String>,
     },
+    /// Llaves del agente SSH del sistema.
+    Agent,
 }
 
 /// Qué abrir: conexión rápida (formulario o línea de comando), un perfil guardado del
@@ -233,7 +239,12 @@ fn ssh_from_resolved(
             vault_user = c.username.clone();
             match &c.secret {
                 Secret::Password { password } => SshAuth::Password(password.to_string()),
-                Secret::PrivateKey { pem, passphrase } => SshAuth::PrivateKeyPem {
+                Secret::PrivateKey {
+                    pem,
+                    passphrase,
+                    certificate,
+                } => SshAuth::PrivateKeyPem {
+                    certificate: certificate.clone(),
                     pem: pem.to_string(),
                     passphrase: passphrase.as_ref().map(|p| p.to_string()),
                 },
@@ -242,6 +253,7 @@ fn ssh_from_resolved(
         AuthSetting::KeyFile {
             path,
             passphrase_credential_id,
+            certificate_path,
         } => {
             let passphrase = match passphrase_credential_id {
                 Some(id) => match &credential(vault, id)?.secret {
@@ -258,9 +270,22 @@ fn ssh_from_resolved(
             SshAuth::PrivateKey {
                 path: expand_home(path),
                 passphrase,
+                certificate: certificate_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(expand_home),
             }
         }
+        AuthSetting::Agent {
+            socket,
+            fingerprint,
+        } => SshAuth::Agent {
+            socket: agent_socket(socket.clone()),
+            fingerprint: fingerprint.clone().filter(|f| !f.is_empty()),
+        },
     };
+    let proxy = proxy_config(r.proxy.as_ref(), vault)?;
     let user = r
         .username
         .clone()
@@ -271,8 +296,52 @@ fn ssh_from_resolved(
     let mut cfg = SshConfig::new(r.host, r.port, user, auth);
     cfg.legacy_algorithms = r.legacy_algorithms;
     cfg.term = r.term;
+    cfg.proxy = proxy;
     cfg.keepalive = (r.keepalive_secs > 0).then(|| Duration::from_secs(r.keepalive_secs.into()));
     Ok(cfg)
+}
+
+/// Proxy del perfil + su credencial de la bóveda.
+fn proxy_config(
+    setting: Option<&ProxySetting>,
+    vault: Option<&Vault>,
+) -> Result<Option<ProxyConfig>, CmdError> {
+    let Some(p) = setting else { return Ok(None) };
+    let kind = match p.kind {
+        ProxyKind::None => return Ok(None),
+        ProxyKind::Http => termx_ssh::ProxyKind::Http,
+        ProxyKind::Socks5 => termx_ssh::ProxyKind::Socks5,
+    };
+    let auth = match p.credential_id.as_deref().filter(|id| !id.is_empty()) {
+        None => None,
+        Some(id) => {
+            let c = credential(vault, id)?;
+            match &c.secret {
+                Secret::Password { password } => Some(ProxyAuth {
+                    username: c.username.clone().unwrap_or_default(),
+                    password: password.to_string(),
+                }),
+                Secret::PrivateKey { .. } => {
+                    return Err(CmdError::new(
+                        "invalid",
+                        "la credencial del proxy debe ser de tipo contraseña",
+                    ));
+                }
+            }
+        }
+    };
+    Ok(Some(ProxyConfig {
+        kind,
+        host: p.host.trim().into(),
+        port: p.port,
+        auth,
+    }))
+}
+
+/// Ruta de otro agente (`~` incluido); vacía = el del sistema.
+pub fn agent_socket(socket: Option<String>) -> Option<String> {
+    let socket = socket.map(|s| s.trim().to_string())?;
+    (!socket.is_empty()).then(|| expand_home(&socket).to_string_lossy().into_owned())
 }
 
 /// Telnet desde un perfil: usuario y contraseña, si los hay, para el login automático.
@@ -333,7 +402,8 @@ fn profile_plan(
             let mut cfg = TelnetConfig::new(r.host.clone(), r.port);
             cfg.term = r.term.clone();
             cfg.login = telnet_login(&r, vault, username, password)?;
-            termx_session::Target::Telnet { cfg, via }
+            let proxy = proxy_config(r.proxy.as_ref(), vault)?;
+            termx_session::Target::Telnet { cfg, via, proxy }
         }
         Protocol::Serial => {
             let s = r.serial.as_ref().ok_or_else(|| {
@@ -418,6 +488,11 @@ fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
                 Some(AuthRequest::Key { path, passphrase }) => SshAuth::PrivateKey {
                     path: expand_home(&path),
                     passphrase: passphrase.filter(|p| !p.is_empty()),
+                    certificate: None,
+                },
+                Some(AuthRequest::Agent) => SshAuth::Agent {
+                    socket: None,
+                    fingerprint: None,
                 },
                 None => return Err(CmdError::new("needsPassword", "contraseña requerida")),
             };
@@ -441,6 +516,7 @@ fn quick_plan(q: Quick, opts: SessionOptions) -> Result<Plan, CmdError> {
             termx_session::Target::Telnet {
                 cfg,
                 via: bastion_of(q.jumps),
+                proxy: None,
             }
         }
         Protocol::Serial => {
@@ -585,14 +661,24 @@ pub async fn open_session(
     let policy = HostKeyPolicy::Verify(Arc::new(TofuVerifier::new(
         state.known_hosts.clone(),
         UiPrompt {
-            app,
+            app: app.clone(),
             prompts: state.host_key_prompts.clone(),
         },
     )));
+    // Cada salto puede pedir su propio código o el toque de la llave física.
+    let hooks = AuthHooks {
+        interaction: Some(Arc::new(UiAuth {
+            app,
+            prompts: state.auth_prompts.clone(),
+        })),
+        security_key: Some(Arc::new(termx_fido::SystemSecurityKey)),
+    };
     let verify_all = |cfg: &mut SshConfig| {
         cfg.host_key = policy.clone();
+        cfg.hooks = hooks.clone();
         for hop in &mut cfg.jump {
             hop.host_key = policy.clone();
+            hop.hooks = hooks.clone();
         }
     };
     match &mut target {
@@ -759,7 +845,9 @@ mod tests {
         assert!(opts.log.is_none());
         assert_eq!((opts.cols, opts.rows), (120, 32));
         match cfg.auth {
-            SshAuth::PrivateKey { path, passphrase } => {
+            SshAuth::PrivateKey {
+                path, passphrase, ..
+            } => {
                 assert!(path.ends_with(".ssh/id_ed25519"));
                 assert!(passphrase.is_none(), "passphrase vacía = sin passphrase");
             }
@@ -776,7 +864,7 @@ mod tests {
         )
         .unwrap();
         match req.plan(&state).unwrap().target {
-            termx_session::Target::Telnet { cfg, via } => {
+            termx_session::Target::Telnet { cfg, via, .. } => {
                 assert_eq!(cfg.port, 23, "puerto por defecto de Telnet");
                 let login = cfg.login.unwrap();
                 assert_eq!(login.username.as_deref(), Some("ops"));
@@ -1012,7 +1100,7 @@ mod tests {
             .unwrap()
             .target
         {
-            termx_session::Target::Telnet { cfg, via } => {
+            termx_session::Target::Telnet { cfg, via, .. } => {
                 assert_eq!(cfg.port, 23);
                 assert_eq!(cfg.login.unwrap().password.as_deref(), Some("s3creto"));
                 let via = via.unwrap();
@@ -1051,6 +1139,50 @@ mod tests {
             .unwrap();
         assert_eq!(err.code, "jumpNeedsCredential");
         assert_eq!(err.hop.as_deref(), Some("pregunta"));
+    }
+
+    #[test]
+    fn agent_and_proxy_come_from_the_profile() {
+        let (vault, cred) = vault_with_password();
+        let mut store = ProfileStore::default();
+        let id = store
+            .add(
+                None,
+                NodeKind::Session,
+                "core",
+                Settings {
+                    host: Some("10.0.0.1".into()),
+                    username: Some("ops".into()),
+                    auth: Some(AuthSetting::Agent {
+                        socket: Some("  ".into()),
+                        fingerprint: Some("SHA256:abc".into()),
+                    }),
+                    proxy: Some(ProxySetting {
+                        kind: ProxyKind::Http,
+                        host: " proxy.corp ".into(),
+                        port: 3128,
+                        credential_id: Some(cred),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        // La contraseña del proxy vive en la bóveda.
+        let err = plan_for(&store, &id, None, None, None).err().unwrap();
+        assert_eq!(err.code, "vaultLocked");
+
+        let (cfg, _) = ssh_of(plan_for(&store, &id, Some(&vault), None, None).unwrap());
+        assert!(matches!(
+            cfg.auth,
+            SshAuth::Agent { socket: None, fingerprint: Some(ref f) } if f == "SHA256:abc"
+        ));
+        let proxy = cfg.proxy.unwrap();
+        assert_eq!((proxy.host.as_str(), proxy.port), ("proxy.corp", 3128));
+        let auth = proxy.auth.unwrap();
+        assert_eq!(
+            (auth.username.as_str(), auth.password.as_str()),
+            ("netops", "s3creto")
+        );
     }
 
     #[test]

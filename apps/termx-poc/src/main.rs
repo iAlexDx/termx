@@ -151,6 +151,7 @@ async fn connect(
         Some(path) => SshAuth::PrivateKey {
             path,
             passphrase: std::env::var("TERMX_KEY_PASSPHRASE").ok(),
+            certificate: None,
         },
         None => SshAuth::Password(match std::env::var("TERMX_PASSWORD") {
             Ok(p) => p,

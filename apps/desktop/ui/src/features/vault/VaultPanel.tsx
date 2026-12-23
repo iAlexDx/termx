@@ -4,7 +4,7 @@ import { asCmdError } from "../../ipc/error";
 import { knownHostsList, knownHostsRemove, type KnownHost } from "../../ipc/hostKey";
 import {
   vaultAdd, vaultChangeMaster, vaultDelete, vaultExport, vaultImport, vaultImportInspect, vaultList,
-  vaultLock, vaultPublicKey, vaultStatus, type CredentialMeta, type NewSecret,
+  vaultLock, vaultPublicKey, vaultSetCertificate, vaultStatus, type CredentialMeta, type NewSecret,
 } from "../../ipc/vault";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, Upload } from "lucide-react";
@@ -147,13 +147,20 @@ export function VaultPanel({ onClose, onChanged }: { onClose: () => void; onChan
               {items.map((c) => (
                 <tr key={c.id} className="border-t border-ink-800">
                   <td className="py-1.5">{c.label}</td>
-                  <td>{c.kind === "password" ? t("vault.kindPassword") : t("vault.kindKey")}</td>
+                  <td>{c.kind === "password" ? t("vault.kindPassword") : t("vault.kindKey")}
+                    {c.certificate && <span className="block text-xs text-ink-500">{t("access.certBadge")}</span>}</td>
                   <td className="text-ink-400">{c.username ?? "—"}</td>
                   <td className="max-w-[14rem] truncate font-mono text-xs text-ink-500" title={c.note ?? ""}>{c.note ?? ""}</td>
                   <td className="space-x-2 whitespace-nowrap text-right">
                     {c.kind === "private_key" && (
                       <button className="text-xs text-brand-400 hover:underline"
                         onClick={() => run(async () => setPublicKey(await vaultPublicKey(c.id)))}>{t("vault.publicKey")}</button>
+                    )}
+                    {c.kind === "private_key" && (
+                      <button className="text-xs text-brand-400 hover:underline" onClick={async () => {
+                        const text = await dialogs.prompt({ title: t("access.certTitle", { label: c.label }), label: t("access.certLabel") });
+                        if (text !== null) await run(() => vaultSetCertificate(c.id, text.trim() || null));
+                      }}>{t("access.certButton")}</button>
                     )}
                     <button className="text-xs text-red-400 hover:underline"
                       onClick={async () => {
@@ -225,16 +232,17 @@ function AddCredential({ onAdd }: { onAdd: (label: string, username: string | nu
   const [pem, setPem] = useState("");
   const [path, setPath] = useState("~/.ssh/id_ed25519");
   const [passphrase, setPassphrase] = useState("");
+  const [certificate, setCertificate] = useState("");
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const secret: NewSecret =
       mode === "password" ? { kind: "password", password }
-      : mode === "keyPaste" ? { kind: "privateKey", pem, passphrase }
-      : mode === "keyFile" ? { kind: "privateKey", path, passphrase }
+      : mode === "keyPaste" ? { kind: "privateKey", pem, passphrase, certificate }
+      : mode === "keyFile" ? { kind: "privateKey", path, passphrase, certificate }
       : { kind: "generateEd25519" };
     await onAdd(label, username || null, secret);
-    setLabel(""); setPassword(""); setPem(""); setPassphrase("");
+    setLabel(""); setPassword(""); setPem(""); setPassphrase(""); setCertificate("");
   };
 
   return (
@@ -268,6 +276,12 @@ function AddCredential({ onAdd }: { onAdd: (label: string, username: string | nu
       )}
       {(mode === "keyPaste" || mode === "keyFile") && (
         <Label text={t("vault.passphrase")}><input className={input} type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></Label>
+      )}
+      {(mode === "keyPaste" || mode === "keyFile") && (
+        <Label text={t("access.certPaste")}>
+          <input className={`${input} font-mono text-xs`} value={certificate} onChange={(e) => setCertificate(e.target.value)}
+            placeholder="ssh-ed25519-cert-v01@openssh.com AAAA…" spellCheck={false} />
+        </Label>
       )}
       {mode === "generate" && (
         <p className="text-xs text-ink-500">{t("vault.generateHelp")}</p>

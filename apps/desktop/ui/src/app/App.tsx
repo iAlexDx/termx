@@ -5,6 +5,7 @@ import { asCmdError } from "../ipc/error";
 import type { Target } from "../ipc/session";
 import { vaultStatus } from "../ipc/vault";
 import { DialogsProvider } from "../features/dialogs/Dialogs";
+import { AuthPromptDialog } from "../features/auth/AuthPromptDialog";
 import { HostKeyDialog } from "../features/hostkey/HostKeyDialog";
 import { CommandPalette, type PaletteAction } from "../features/palette/CommandPalette";
 import { ProfileEditor } from "../features/profiles/ProfileEditor";
@@ -1263,6 +1264,7 @@ export function App() {
         ) : null;
       })()}
       <HostKeyDialog />
+      <AuthPromptDialog />
     </DialogsProvider>
   );
 }

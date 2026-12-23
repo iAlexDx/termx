@@ -517,6 +517,109 @@ fn log_settings_inherit_field_by_field() {
     assert_eq!(r.log, LogOverrides::default());
 }
 
+fn proxy(kind: ProxyKind, host: &str) -> Option<ProxySetting> {
+    Some(ProxySetting {
+        kind,
+        host: host.into(),
+        port: 1080,
+        credential_id: None,
+    })
+}
+
+#[test]
+fn proxy_is_inherited_breakable_and_validated() {
+    let mut s = ProfileStore::default();
+    let dc = s
+        .add(
+            None,
+            NodeKind::Folder,
+            "DC",
+            Settings {
+                proxy: proxy(ProxyKind::Socks5, "proxy.corp"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let rt = session(&mut s, Some(&dc), "rt-01", host("10.20.0.1"));
+    let direct = session(
+        &mut s,
+        Some(&dc),
+        "directo",
+        Settings {
+            proxy: proxy(ProxyKind::None, ""),
+            ..host("192.0.2.1")
+        },
+    );
+    let r = s.resolve(&rt).unwrap();
+    assert_eq!(r.proxy, proxy(ProxyKind::Socks5, "proxy.corp"));
+    assert!(matches!(r.sources["proxy"], Source::Inherited { .. }));
+    assert_eq!(s.resolve(&direct).unwrap().proxy, None, "corta la herencia");
+
+    for (host, port) in [("", 1080), ("a b", 1080), ("proxy.corp", 0)] {
+        let bad = Settings {
+            proxy: Some(ProxySetting {
+                kind: ProxyKind::Http,
+                host: host.into(),
+                port,
+                credential_id: None,
+            }),
+            ..Default::default()
+        };
+        let err = s.add(None, NodeKind::Folder, "mal", bad).unwrap_err();
+        assert!(matches!(err, ProfileError::InvalidProxy), "{host}:{port}");
+    }
+}
+
+#[test]
+fn first_bastion_uses_the_session_proxy_unless_it_says_otherwise() {
+    let mut s = ProfileStore::default();
+    let silent = session(&mut s, None, "bastion", host("203.0.113.1"));
+    let direct = session(
+        &mut s,
+        None,
+        "bastion-directo",
+        Settings {
+            proxy: proxy(ProxyKind::None, ""),
+            ..host("203.0.113.2")
+        },
+    );
+    let via = |jump: &NodeId| Settings {
+        jump: Some(jump.clone()),
+        proxy: proxy(ProxyKind::Http, "proxy.corp"),
+        ..host("10.0.0.1")
+    };
+    let a = session(&mut s, None, "a", via(&silent));
+    let b = session(&mut s, None, "b", via(&direct));
+    assert_eq!(
+        s.resolve_jumps(&a).unwrap()[0].proxy,
+        proxy(ProxyKind::Http, "proxy.corp")
+    );
+    assert_eq!(s.resolve_jumps(&b).unwrap()[0].proxy, None);
+}
+
+#[test]
+fn auth_json_is_stable_and_reads_older_files() {
+    // Un archivo anterior a los certificados.
+    let old = r#"{"kind":"keyFile","path":"~/.ssh/id","passphraseCredentialId":null}"#;
+    let auth: AuthSetting = serde_json::from_str(old).unwrap();
+    assert!(matches!(
+        auth,
+        AuthSetting::KeyFile {
+            certificate_path: None,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_string(&auth).unwrap(), old);
+
+    let agent = AuthSetting::Agent {
+        socket: None,
+        fingerprint: Some("SHA256:abc".into()),
+    };
+    let json = serde_json::to_string(&agent).unwrap();
+    assert_eq!(json, r#"{"kind":"agent","fingerprint":"SHA256:abc"}"#);
+    assert_eq!(serde_json::from_str::<AuthSetting>(&json).unwrap(), agent);
+}
+
 #[test]
 fn import_crea_carpetas_enlaza_bastiones_y_es_todo_o_nada() {
     let (mut s, ids) = sample();

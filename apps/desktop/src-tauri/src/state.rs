@@ -153,6 +153,7 @@ pub struct AppState {
     pub profiles_save: tokio::sync::Mutex<()>,
     pub known_hosts: Arc<KnownHosts>,
     pub host_key_prompts: HostKeyPrompts,
+    pub auth_prompts: AuthPrompts,
     pub snippets: Mutex<SnippetStore>,
     pub snippets_save: tokio::sync::Mutex<()>,
     /// Configuración del resaltado y reglas compiladas que leen todas las sesiones.
@@ -236,6 +237,7 @@ impl AppState {
             profiles: Mutex::new(profiles),
             profiles_save: tokio::sync::Mutex::new(()),
             host_key_prompts: HostKeyPrompts::default(),
+            auth_prompts: AuthPrompts::default(),
         }
     }
 
@@ -371,15 +373,37 @@ impl ScriptRuns {
     }
 }
 
-/// Preguntas de llave de host esperando respuesta del usuario.
-#[derive(Default, Clone)]
-pub struct HostKeyPrompts {
+/// Preguntas de llave de host.
+pub type HostKeyPrompts = Prompts<HostKeyDecision>;
+/// Preguntas de autenticación; `None` = el usuario canceló.
+pub type AuthPrompts = Prompts<Option<Vec<String>>>;
+
+/// Preguntas a la UI esperando respuesta del usuario.
+pub struct Prompts<T> {
     next: Arc<AtomicU32>,
-    pending: Arc<Mutex<HashMap<u32, oneshot::Sender<HostKeyDecision>>>>,
+    pending: Arc<Mutex<HashMap<u32, oneshot::Sender<T>>>>,
 }
 
-impl HostKeyPrompts {
-    pub fn register(&self) -> (u32, oneshot::Receiver<HostKeyDecision>) {
+impl<T> Default for Prompts<T> {
+    fn default() -> Self {
+        Self {
+            next: Arc::default(),
+            pending: Arc::default(),
+        }
+    }
+}
+
+impl<T> Clone for Prompts<T> {
+    fn clone(&self) -> Self {
+        Self {
+            next: self.next.clone(),
+            pending: self.pending.clone(),
+        }
+    }
+}
+
+impl<T> Prompts<T> {
+    pub fn register(&self) -> (u32, oneshot::Receiver<T>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         self.pending
@@ -389,9 +413,9 @@ impl HostKeyPrompts {
         (id, rx)
     }
 
-    pub fn answer(&self, id: u32, decision: HostKeyDecision) -> bool {
+    pub fn answer(&self, id: u32, answer: T) -> bool {
         let tx = self.pending.lock().ok().and_then(|mut p| p.remove(&id));
-        tx.is_some_and(|tx| tx.send(decision).is_ok())
+        tx.is_some_and(|tx| tx.send(answer).is_ok())
     }
 
     pub fn discard(&self, id: u32) {

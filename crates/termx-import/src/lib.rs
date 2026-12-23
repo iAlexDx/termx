@@ -301,6 +301,7 @@ fn key_file(path: String) -> AuthSetting {
     AuthSetting::KeyFile {
         path,
         passphrase_credential_id: None,
+        certificate_path: None,
     }
 }
 

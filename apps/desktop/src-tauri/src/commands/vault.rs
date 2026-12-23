@@ -85,6 +85,8 @@ pub enum NewSecret {
         pem: Option<String>,
         path: Option<String>,
         passphrase: Option<String>,
+        /// Certificado OpenSSH pegado. Con `path`, si falta, se usa `<path>-cert.pub`.
+        certificate: Option<String>,
     },
     /// Genera una llave Ed25519 nueva dentro de la bóveda.
     GenerateEd25519,
@@ -125,7 +127,11 @@ fn build_input(req: NewCredential) -> Result<(CredentialInput, Option<String>), 
             pem,
             path,
             passphrase,
+            certificate,
         } => {
+            let certificate = certificate
+                .filter(|c| !c.trim().is_empty())
+                .or_else(|| sibling_certificate(path.as_deref()?));
             let pem = match (pem.filter(|p| !p.trim().is_empty()), path) {
                 (Some(pem), _) => pem,
                 (None, Some(path)) => std::fs::read_to_string(super::session::expand_home(&path))?,
@@ -133,9 +139,12 @@ fn build_input(req: NewCredential) -> Result<(CredentialInput, Option<String>), 
             };
             let passphrase = passphrase.filter(|p| !p.is_empty());
             let info = termx_ssh::inspect_private_key(&pem, passphrase.as_deref())?;
+            if let Some(c) = &certificate {
+                termx_ssh::inspect_certificate(c, &pem, passphrase.as_deref())?;
+            }
             let note = format!("{} {}", info.algorithm, info.fingerprint);
             (
-                Secret::private_key(pem, passphrase),
+                Secret::private_key(pem, passphrase).with_certificate(certificate),
                 Some(note),
                 Some(info.public_openssh),
             )
@@ -159,6 +168,12 @@ fn build_input(req: NewCredential) -> Result<(CredentialInput, Option<String>), 
         },
         public,
     ))
+}
+
+fn sibling_certificate(path: &str) -> Option<String> {
+    let mut cert = super::session::expand_home(path).into_os_string();
+    cert.push("-cert.pub");
+    std::fs::read_to_string(cert).ok()
 }
 
 #[tauri::command]
@@ -202,13 +217,40 @@ pub fn vault_public_key(state: State<'_, AppState>, id: String) -> Result<String
             .get(&id)
             .ok_or_else(|| CmdError::new("credentialMissing", "credencial no encontrada"))?;
         match &c.secret {
-            Secret::PrivateKey { pem, passphrase } => Ok(termx_ssh::inspect_private_key(
-                pem,
-                passphrase.as_ref().map(|p| p.as_str()),
-            )?
-            .public_openssh),
+            Secret::PrivateKey {
+                pem, passphrase, ..
+            } => Ok(
+                termx_ssh::inspect_private_key(pem, passphrase.as_ref().map(|p| p.as_str()))?
+                    .public_openssh,
+            ),
             Secret::Password { .. } => Err(CmdError::new("invalid", "no es una llave")),
         }
+    })
+}
+
+/// Pone, renueva o quita (`None`) el certificado de una llave guardada.
+#[tauri::command]
+pub fn vault_set_certificate(
+    state: State<'_, AppState>,
+    id: String,
+    certificate: Option<String>,
+) -> Result<(), CmdError> {
+    let certificate = certificate
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
+    with_vault(&state, |v| {
+        if let Some(text) = &certificate {
+            match v.get(&id).map(|c| &c.secret) {
+                Some(Secret::PrivateKey {
+                    pem, passphrase, ..
+                }) => {
+                    let passphrase = passphrase.as_ref().map(|p| p.as_str());
+                    termx_ssh::inspect_certificate(text, pem, passphrase)?;
+                }
+                _ => return Err(CmdError::new("credentialMissing", "llave no encontrada")),
+            }
+        }
+        Ok(v.set_certificate(&id, certificate)?)
     })
 }
 

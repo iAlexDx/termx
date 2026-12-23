@@ -31,7 +31,7 @@ const Chip = ({ label, value, brand }: { label?: string; value: string; brand?: 
   </span>
 );
 
-function Chips({ c }: { c: ParsedCommand }) {
+function Chips({ c, agent }: { c: ParsedCommand; agent?: boolean }) {
   const t = useT();
   if (c.kind === "profile") return <Chip brand label={t("cmdline.chipSaved")} value={c.name} />;
   if (c.protocol === "serial" && c.serial) {
@@ -53,7 +53,9 @@ function Chips({ c }: { c: ParsedCommand }) {
       <Chip label={t("cmdline.chipHost")} value={c.host} />
       <Chip label={t("cmdline.chipPort")} value={String(c.port)} />
       {c.protocol === "ssh" && (
-        <Chip label={t("cmdline.chipAuth")} value={c.keyPath ? t("cmdline.authKey", { path: c.keyPath }) : t("cmdline.authAsk")} />
+        <Chip label={t("cmdline.chipAuth")} value={
+          c.keyPath ? t("cmdline.authKey", { path: c.keyPath }) : t(agent ? "access.authAgent" : "cmdline.authAsk")
+        } />
       )}
       {c.jumpName && <Chip label={t("cmdline.chipJump")} value={c.jumpName} />}
       {c.legacy && <Chip value={t("cmdline.legacy")} />}
@@ -66,7 +68,12 @@ const noteText = (t: ReturnType<typeof useT>, n: Note | { key: string; vars?: Re
   t(`cmdline.${kind}.${n.key}` as MessageKey, n.vars);
 
 /** "Entendí esto": lo que TermX va a hacer con la línea, antes de conectar. */
-export function Understood({ result, compact }: { result: ParseResult | null; compact?: boolean }) {
+export function Understood({ result, compact, agent }: {
+  result: ParseResult | null;
+  compact?: boolean;
+  /** En el formulario se eligió entrar con el agente SSH. */
+  agent?: boolean;
+}) {
   const t = useT();
   const box = "mt-2.5 rounded-xl bg-ink-950/55 px-3 py-2.5 text-[13px] ring-1 ring-inset ring-ink-800";
   if (!result) {
@@ -90,7 +97,7 @@ export function Understood({ result, compact }: { result: ParseResult | null; co
         {warn ? <AlertTriangle size={15} aria-hidden /> : <CheckCircle2 size={15} aria-hidden />}
         {warn ? t("cmdline.understoodWarn") : t("cmdline.understood")}
       </p>
-      <div className="mt-2 flex flex-wrap gap-1.5"><Chips c={result.command} /></div>
+      <div className="mt-2 flex flex-wrap gap-1.5"><Chips c={result.command} agent={agent} /></div>
       {!compact && result.notes.length > 0 && (
         <ul className="mt-2 space-y-0.5 text-xs">
           {result.notes.map((n, i) => (
