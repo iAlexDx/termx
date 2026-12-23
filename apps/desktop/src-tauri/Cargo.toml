@@ -36,6 +36,7 @@ termx-serial = { workspace = true }
 termx-local = { workspace = true }
 termx-telnet = { workspace = true }
 termx-highlight = { workspace = true }
+termx-history = { workspace = true }
 termx-fingerprint = { workspace = true }
 termx-ai = { workspace = true, optional = true }
 termx-license = { workspace = true }

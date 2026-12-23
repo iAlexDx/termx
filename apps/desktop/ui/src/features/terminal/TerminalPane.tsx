@@ -13,6 +13,10 @@ import { errorText } from "../../i18n/errors";
 import { useTheme } from "../theme/ThemeProvider";
 import { LineTracker } from "../newtab/commandLine";
 import { getUiSettings, setUiSettings, pasteLines, pasteNeedsConfirm, useUiSettings } from "../settings/uiSettings";
+import { CompletionController, type CompletionView, type SessionInfo } from "../completion/controller";
+import { CompletionOverlay } from "../completion/CompletionOverlay";
+import { localHome, localList, sftpHome, sftpList } from "../../ipc/sftp";
+import { historyRemote } from "../../ipc/history";
 import { Modal, btn, btnPrimary } from "../../components/ui";
 
 export interface PaneState {
@@ -31,6 +35,8 @@ interface Props {
   target: Target;
   /** Nombre de la sesión (diálogo de confirmación al pegar). */
   name?: string;
+  /** Host o puerto serie: identifica al equipo en el historial del autocompletado. */
+  host?: string;
   /** Reconectar solo si la conexión se pierde (no tras `exit`). */
   autoReconnect: boolean;
   active: boolean;
@@ -67,8 +73,17 @@ const reasonText = (tr: Translate, r: CloseReason, code: number | null) =>
 /** Fuente del terminal: JetBrains Mono va incluida en la app; el resto son reservas del sistema. */
 const TERMINAL_FONT = "'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace";
 
+/** Posición de la rejilla de caracteres dentro del panel. */
+function gridOf(term: Terminal, host: HTMLElement) {
+  const screen = (host.querySelector(".xterm-screen") ?? host).getBoundingClientRect();
+  const box = host.getBoundingClientRect();
+  return {
+    left: screen.left - box.left, top: screen.top - box.top, cell: screen.width / term.cols, line: screen.height / term.rows,
+    cols: term.cols, width: box.width, height: box.height,
+  };
+}
 
-export function TerminalPane({ target, name, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
+export function TerminalPane({ target, name, host: device, autoReconnect, active, focused, onFocus, onState, onShortcut, mirror, intercept }: Props) {
   const dialogs = useDialogs();
   const t = useT();
   const { def: themeDef } = useTheme();
@@ -83,8 +98,10 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
   const webglRef = useRef<WebglAddon | null>(null);
   const sessionId = useRef<number | null>(null);
   const connectRef = useRef<() => void>(() => {});
-  const cbs = useRef({ onState, onShortcut, tr: t, mirror, intercept });
-  cbs.current = { onState, onShortcut, tr: t, mirror, intercept };
+  const cbs = useRef({ onState, onShortcut, tr: t, mirror, intercept, device });
+  cbs.current = { onState, onShortcut, tr: t, mirror, intercept, device };
+  const [completion, setCompletion] = useState<CompletionView | null>(null);
+  const completionRef = useRef<CompletionController | null>(null);
   const [closed, setClosed] = useState<{ text: string; retryIn?: number } | null>(null);
   /** Terminal local: lo que TermX entendió de la línea en curso. */
   const [hint, setHint] = useState<{ text: string; error?: boolean } | null>(null);
@@ -102,6 +119,10 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
     term.options.scrollback = ui.scrollback;
     if (host.current && host.current.offsetWidth > 0) fitRef.current?.fit();
   }, [ui.fontSize, ui.cursorStyle, ui.cursorBlink, ui.scrollback]);
+
+  useEffect(() => {
+    if (!ui.completion || mirror) completionRef.current?.reset();
+  }, [ui.completion, mirror]);
 
   // Cambio de tema en caliente: xterm repinta con la paleta nueva.
   useEffect(() => {
@@ -153,7 +174,31 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
       }
       return null;
     });
-    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && cbs.current.onShortcut(e)));
+    // Sesión abierta y último fingerprint, para el autocompletado.
+    let live: { id: number; protocol: string } | null = null;
+    let fp: Fingerprint | undefined;
+    const info = (): SessionInfo | null => live && {
+      ...live,
+      host: target.kind === "local" ? "local" : cbs.current.device ?? "",
+      vendor: fp?.vendor ?? "unknown",
+      hostname: fp?.hostname ?? null,
+      config: fp?.mode === "config",
+    };
+    const suggestions = new CompletionController(term, {
+      enabled: () => uiRef.current.completion,
+      remote: () => uiRef.current.completionPaths,
+      session: info,
+      home: (s) => (s.protocol === "local" ? localHome() : sftpHome(s.id)),
+      list: async (s, dir) => (await (s.protocol === "local" ? localList(dir) : sftpList(s.id, dir))).entries,
+      shellHistory: (s) => historyRemote(s.id),
+      render: setCompletion,
+    });
+    completionRef.current = suggestions;
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      if (suggestions.onKey(e)) { e.preventDefault(); return false; }
+      return !cbs.current.onShortcut(e);
+    });
 
     let disposed = false;
     let generation = 0;
@@ -167,6 +212,7 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
       window.clearTimeout(retryTimer);
       const gen = ++generation;
       phase = "connecting";
+      fp = undefined;
       setClosed(null);
       cbs.current.onState({ connecting: true, closed: undefined, lost: false });
       let pendingAck = 0;
@@ -192,10 +238,13 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
       const onEvent = (ev: SessionEvent) => {
         if (disposed || gen !== generation) return;
         if (ev.type === "fingerprint") {
+          fp = ev.fingerprint;
           cbs.current.onState({ fingerprint: ev.fingerprint });
           return;
         }
         flushAck();
+        suggestions.closed(ev.reason === "connectionLost");
+        live = null;
         sessionId.current = null;
         phase = "closed";
         const text = reasonText(cbs.current.tr, ev.reason, ev.exitStatus);
@@ -220,6 +269,8 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
             return;
           }
           sessionId.current = opened.id;
+          live = { id: opened.id, protocol: opened.protocol };
+          suggestions.connected();
           phase = "open";
           retry = 0;
           const tr = cbs.current.tr;
@@ -285,8 +336,9 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
     const input = term.onData((data) => {
       const id = sessionId.current;
       if (id !== null) {
-        if (cbs.current.mirror) { cbs.current.mirror(data); return; }
+        if (cbs.current.mirror) { suggestions.reset(); cbs.current.mirror(data); return; }
         if (writer?.id !== id) writer = { id, write: orderedWriter((d) => writeSession(id, d)) };
+        suggestions.onInput(data);
         const ic = cbs.current.intercept;
         if (tracker && ic) {
           const done = tracker.feed(data);
@@ -344,6 +396,8 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
     return () => {
       disposed = true;
       window.clearTimeout(retryTimer);
+      suggestions.dispose();
+      completionRef.current = null;
       observer.disconnect();
       input.dispose();
       resize.dispose();
@@ -391,6 +445,10 @@ export function TerminalPane({ target, name, autoReconnect, active, focused, onF
       className={`relative min-h-0 min-w-0 flex-1 bg-ink-950 ${focused ? (mirror ? "ring-2 ring-inset ring-amber-500/70" : "ring-1 ring-inset ring-brand-500/30") : ""}`}
       onMouseDown={onFocus}>
       <div ref={host} className="h-full w-full" />
+      {completion && active && focused && !closed && termRef.current && host.current && (
+        <CompletionOverlay view={completion} grid={gridOf(termRef.current, host.current)}
+          font={{ family: TERMINAL_FONT, size: ui.fontSize }} onChoose={(i) => completionRef.current?.choose(i)} />
+      )}
       {hint && !closed && (
         <div data-testid="local-hint"
           className={`pointer-events-none absolute bottom-3 left-3 right-3 mx-auto w-fit max-w-full truncate rounded-md border px-3 py-1.5 text-xs shadow-lg shadow-black/40 backdrop-blur ${hint.error ? "border-red-500/40 bg-red-950/80 text-red-200" : "border-brand-500/40 bg-ink-900/90 text-ink-200"}`}>

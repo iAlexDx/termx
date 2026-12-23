@@ -5296,6 +5296,7 @@ dependencies = [
  "termx-ai",
  "termx-fingerprint",
  "termx-highlight",
+ "termx-history",
  "termx-import",
  "termx-license",
  "termx-local",
@@ -5331,6 +5332,16 @@ dependencies = [
  "serde_json",
  "termx-fingerprint",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "termx-history"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "termx-risk",
 ]
 
 [[package]]

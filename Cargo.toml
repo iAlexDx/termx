@@ -16,6 +16,7 @@ members = [
     "crates/termx-import",
     "crates/termx-highlight",
     "crates/termx-risk",
+    "crates/termx-history",
     "crates/termx-license",
     "crates/termx-scripting",
     "apps/termx-license-tool",
@@ -45,6 +46,7 @@ termx-profiles = { path = "crates/termx-profiles" }
 termx-import = { path = "crates/termx-import" }
 termx-highlight = { path = "crates/termx-highlight" }
 termx-risk = { path = "crates/termx-risk" }
+termx-history = { path = "crates/termx-history" }
 termx-license = { path = "crates/termx-license" }
 termx-scripting = { path = "crates/termx-scripting" }
 

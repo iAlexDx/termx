@@ -16,7 +16,7 @@ use super::tunnels::require_ssh;
 use crate::state::{AppState, LiveSession, SessionId};
 
 /// Cliente SFTP de la sesión; se abre la primera vez (un canal más en la conexión).
-async fn client(live: &LiveSession) -> Result<Arc<SftpClient>, CmdError> {
+pub(super) async fn client(live: &LiveSession) -> Result<Arc<SftpClient>, CmdError> {
     crate::edition::require(crate::edition::Capability::Sftp)?;
     let mut slot = live.sftp.lock().await;
     if let Some(c) = slot.as_ref() {
