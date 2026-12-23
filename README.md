@@ -60,6 +60,7 @@ cargo build -p termx-poc --no-default-features
 | `crates/termx-session` | Sesión completa: SSH/PTY + fingerprinting + salida agrupada + log + control de flujo |
 | `crates/termx-vault` | Bóveda local: Argon2id + AES-256-GCM para contraseñas y llaves |
 | `crates/termx-profiles` | Árbol de sesiones guardadas con herencia por carpetas y búsqueda |
+| `crates/termx-import` | Lee sesiones guardadas de otros clientes: `~/.ssh/config`, PuTTY, MobaXterm y SecureCRT |
 | `crates/termx-testkit` | Simulador SSH de equipos (Cisco, Huawei, Comware, Juniper, MikroTik, Linux) |
 | `crates/termx-license` | Licencias Ed25519 verificadas sin conexión, niveles y funciones |
 | `crates/termx-scripting` | Scripts Lua (embebido, aislado) y Python (JSON-RPC) contra una sesión |

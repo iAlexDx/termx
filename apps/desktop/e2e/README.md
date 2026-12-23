@@ -110,6 +110,15 @@ DISPLAY=:99 TERMX_DATA_DIR=/tmp/termx-e2e-data \
 node apps/desktop/e2e/builtin-ai.mjs
 ```
 
+`import.mjs` importa sesiones de otros clientes (OpenSSH, PuTTY, MobaXterm y SecureCRT) y conecta
+con una a través de su bastión, los dos con una llave `.ppk`. Prepara ella misma los archivos en
+`/tmp/termx-e2e-import-home`, que debe ser el `HOME` de la app (necesita `puttygen`):
+
+```bash
+DISPLAY=:99 HOME=/tmp/termx-e2e-import-home TERMX_DATA_DIR=/tmp/termx-e2e-data tauri-driver --port 4444 &
+node apps/desktop/e2e/import.mjs
+```
+
 `themes.mjs` recorre los temas de color (Violeta, Océano, Bosque, Brasa y Claro) con un Cisco:
 comprueba el fondo de cada tema, el menú de temas y que el elegido se recuerda al recargar.
 

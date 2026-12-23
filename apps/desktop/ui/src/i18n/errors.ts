@@ -70,6 +70,8 @@ const KNOWN: Record<string, MessageKey> = {
   localIo: "errors.localIo",
   importRead: "errors.importRead",
   importNoSheet: "errors.importNoSheet",
+  importUnknown: "errors.importUnknown",
+  importEmpty: "errors.importEmpty",
 };
 
 /** Con detalle técnico útil: se muestra traducido + el mensaje original entre paréntesis. */

@@ -133,6 +133,8 @@ pub fn run() {
             commands::scripts::script_export,
             commands::import::sessions_template_save,
             commands::import::sessions_import_read,
+            commands::import::sessions_import_detect,
+            commands::profiles::profiles_import,
             commands::scripts::scripts_python,
             commands::scripts::script_run,
             commands::scripts::script_cancel,
